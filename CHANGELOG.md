@@ -66,6 +66,10 @@ CLI or image layout, and breaking changes are called out in release notes.
 - Persona access: `marta persona` prints the embedded covenant persona, the
   GTK4 shell has a **Persona** reader dialog, and `build-floor.sh` installs
   `PERSONA.md` at `/usr/share/marta/PERSONA.md` for offline reference.
+- Polish-accented English TTS path: optional OmniVoice cross-lingual cloning
+  using Wilga 0.3.0's synthetic Polish `marta` reference clip, helper support
+  and fallback ordering, `scripts/fetch-omni-reference.sh`, and opt-in
+  `MARTA_OMNIVOICE_*` build/config variables; local and CC BY-NC attributed.
 - Local microphone in the GTK4 shell: push-to-talk **Mic** button wired to
   `scripts/marta-voice` (private temp WAV → local whisper.cpp → normal daemon
   path → optional local Piper/espeak-ng reply), opt-in image packaging via

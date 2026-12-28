@@ -19,7 +19,8 @@ installs KDE Plasma 6, KWin Wayland, SDDM, and the GTK4 shell into the floor
 automatically. Use `MARTA_GUI=off` for a text-only floor; see [gui.md](gui.md).
 The local microphone/TTS layer is opt-in with `MARTA_VOICE=1` plus local
 `MARTA_WHISPER_BIN`/`MARTA_STT_MODEL`/`MARTA_PIPER_BIN`/`MARTA_TTS_MODEL`
-paths; see [voice.md](voice.md).
+paths (and optional OmniVoice Polish-accented-English variables); see
+[voice.md](voice.md).
 
 ## Normal build
 

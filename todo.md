@@ -505,3 +505,35 @@ sent off-box.
   Rust `cargo fmt --check`, clippy, and all tests pass.
 - Images intentionally not rebuilt; final build needs `MARTA_VOICE=1` plus
   local STT/TTS paths for microphone input.
+
+### OmniVoice Polish-accented English pass (2026-12-28)
+
+Goal: use a pre-existing voice model for soft English with a Polish accent,
+without requiring recordings of Marta.
+
+- [x] **O1 [P1] Choose model + synthetic Polish reference.**
+      OmniVoice (`k2-fsa/OmniVoice`) cross-lingual cloning with the synthetic
+      Wilga 0.3.0 `marta` Polish reference clip (no real person; CC BY-NC 4.0
+      attribution); document why voice-design presets are not used.
+- [x] **O2 [P1] Extend `marta-voice` TTS backend chain.**
+      Try OmniVoice first when `MARTA_OMNIVOICE_REF_AUDIO` + binary are
+      configured, then Piper, then espeak-ng; configurable model/language/
+      device/num_step/speed; `available` reports OmniVoice readiness.
+- [x] **O3 [P1] Reference clip + image-build configuration.**
+      Add `scripts/fetch-omni-reference.sh` for the Wilga `marta` sample,
+      `MARTA_OMNIVOICE_*` handling in `build-floor.sh`, and `/etc/marta/voice.conf`
+      output; keep the final image rebuild pending.
+- [x] **O4 [P1] Verify and document.**
+      Mock OmniVoice test confirms reference/English/device args and playback
+      order; fallback test passes; reference download verified; docs/CHANGELOG/
+      todo updated.
+
+#### OmniVoice pass verification (2026-12-28)
+
+- `scripts/marta-voice` with mock `omnivoice-infer` passes
+  `--ref_audio`, `--language English`, `--device cpu`, output playback, and
+  fallback to `espeak-ng` when the reference is missing.
+- `scripts/fetch-omni-reference.sh` downloaded the Wilga `marta` reference
+  sample (384,044-byte RIFF WAV) to `/var/tmp/omni-ref.wav`.
+- `sh -n` on both scripts, `bash -n build-floor.sh`, GTK compile, and Rust
+  tests remain green; images intentionally not rebuilt.

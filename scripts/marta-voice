@@ -18,6 +18,14 @@ TTS_MODEL=${MARTA_TTS_MODEL:-}
 TTS_FALLBACK=${MARTA_VOICE_TTS_FALLBACK:-espeak-ng}
 ESPEAK_VOICE=${MARTA_VOICE_ESPEAK_VOICE:-en-gb}
 ESPEAK_SPEED=${MARTA_VOICE_ESPEAK_SPEED:-145}
+OMNIVOICE_BIN=${MARTA_OMNIVOICE_BIN:-omnivoice-infer}
+OMNIVOICE_MODEL=${MARTA_OMNIVOICE_MODEL:-k2-fsa/OmniVoice}
+OMNIVOICE_REF_AUDIO=${MARTA_OMNIVOICE_REF_AUDIO:-}
+OMNIVOICE_REF_TEXT="${MARTA_OMNIVOICE_REF_TEXT:-Dzień dobry! Nazywam się Wilga. Spotkanie przeniesiono na 14:30, więc mamy jeszcze ok. 45 minut.}"
+OMNIVOICE_LANGUAGE=${MARTA_OMNIVOICE_LANGUAGE:-English}
+OMNIVOICE_DEVICE=${MARTA_OMNIVOICE_DEVICE:-}
+OMNIVOICE_NUM_STEP=${MARTA_OMNIVOICE_NUM_STEP:-16}
+OMNIVOICE_SPEED=${MARTA_OMNIVOICE_SPEED:-0.95}
 
 voice_err() {
   printf '%s\n' "$*" >&2
@@ -27,6 +35,14 @@ voice_err() {
 need_cmd() {
   command -v "$1" >/dev/null 2>&1 || return 1
   return 0
+}
+
+play_wav() {
+  if need_cmd aplay; then
+    aplay -q "$1" >/dev/null 2>&1 || true
+  elif need_cmd paplay; then
+    paplay "$1" >/dev/null 2>&1 || true
+  fi
 }
 
 cmd=${1:-}
@@ -62,15 +78,28 @@ case "$cmd" in
   speak)
     text=${1:-}
     [ -n "$text" ] || exit 0
+    # OmniVoice cross-lingual cloning: Polish reference -> English with Polish accent.
+    if [ -n "$OMNIVOICE_REF_AUDIO" ] && [ -f "$OMNIVOICE_REF_AUDIO" ] && need_cmd "$OMNIVOICE_BIN"; then
+      wav=$(mktemp "${TMPDIR:-/tmp}/marta-omni.XXXXXX.wav") || wav=""
+      if [ -n "$wav" ]; then
+        set -- --model "$OMNIVOICE_MODEL" --text "$text" \
+          --ref_audio "$OMNIVOICE_REF_AUDIO" --ref_text "$OMNIVOICE_REF_TEXT" \
+          --language "$OMNIVOICE_LANGUAGE" --num_step "$OMNIVOICE_NUM_STEP" \
+          --speed "$OMNIVOICE_SPEED" --output "$wav"
+        if [ -n "$OMNIVOICE_DEVICE" ]; then set -- "$@" --device "$OMNIVOICE_DEVICE"; fi
+        if "$OMNIVOICE_BIN" "$@" >/dev/null 2>&1 && [ -s "$wav" ]; then
+          play_wav "$wav"
+          rm -f "$wav"
+          exit 0
+        fi
+        rm -f "$wav"
+      fi
+    fi
     if [ -n "$TTS_MODEL" ] && [ -f "$TTS_MODEL" ] && need_cmd "$TTS"; then
       wav=$(mktemp "${TMPDIR:-/tmp}/marta-tts.XXXXXX.wav") || wav=""
       if [ -n "$wav" ]; then
         if printf '%s\n' "$text" | "$TTS" --model "$TTS_MODEL" --output_file "$wav" >/dev/null 2>&1; then
-          if need_cmd aplay; then
-            aplay -q "$wav" >/dev/null 2>&1 || true
-          elif need_cmd paplay; then
-            paplay "$wav" >/dev/null 2>&1 || true
-          fi
+          play_wav "$wav"
           rm -f "$wav"
           exit 0
         fi
@@ -94,7 +123,9 @@ case "$cmd" in
       echo "voice: not ready:$missing"
       exit 1
     fi
-    if [ -n "$TTS_MODEL" ] && [ -f "$TTS_MODEL" ] && need_cmd "$TTS"; then
+    if [ -n "$OMNIVOICE_REF_AUDIO" ] && [ -f "$OMNIVOICE_REF_AUDIO" ] && need_cmd "$OMNIVOICE_BIN"; then
+      echo "voice: ready (local STT + OmniVoice Polish-accented English TTS)"
+    elif [ -n "$TTS_MODEL" ] && [ -f "$TTS_MODEL" ] && need_cmd "$TTS"; then
       echo "voice: ready (local STT + piper TTS)"
     elif need_cmd "$TTS_FALLBACK"; then
       echo "voice: ready (local STT + $TTS_FALLBACK fallback TTS)"

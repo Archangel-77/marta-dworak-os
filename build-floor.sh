@@ -171,6 +171,32 @@ if [ "$VOICE_MODE" = "1" ]; then
       install -m 644 "${MARTA_TTS_CONFIG}" /mnt/floor/usr/local/share/marta/voice/voice.onnx.json
     fi
   fi
+  if [ "${MARTA_OMNIVOICE_FETCH_REF:-0}" = "1" ] && [ -z "${MARTA_OMNIVOICE_REF_AUDIO:-}" ]; then
+    MARTA_OMNIVOICE_REF_AUDIO=/var/tmp/marta-omni-pl-reference.wav
+    bash "$REPO_DIR/scripts/fetch-omni-reference.sh" "$MARTA_OMNIVOICE_REF_AUDIO"
+  fi
+  if [ -n "${MARTA_OMNIVOICE_BIN:-}" ] && [ -f "${MARTA_OMNIVOICE_BIN}" ]; then
+    install -m 755 "$MARTA_OMNIVOICE_BIN" /mnt/floor/usr/local/bin/omnivoice-infer
+    printf 'MARTA_OMNIVOICE_BIN=/usr/local/bin/omnivoice-infer\n' >> /mnt/floor/etc/marta/voice.conf
+  fi
+  if [ -n "${MARTA_OMNIVOICE_MODEL:-}" ]; then
+    if [ -d "${MARTA_OMNIVOICE_MODEL}" ]; then
+      rm -rf /mnt/floor/usr/local/share/marta/voice/omnivoice-model
+      cp -a "${MARTA_OMNIVOICE_MODEL}" /mnt/floor/usr/local/share/marta/voice/omnivoice-model
+      printf 'MARTA_OMNIVOICE_MODEL=/usr/local/share/marta/voice/omnivoice-model\n' >> /mnt/floor/etc/marta/voice.conf
+    else
+      printf 'MARTA_OMNIVOICE_MODEL=%s\n' "${MARTA_OMNIVOICE_MODEL}" >> /mnt/floor/etc/marta/voice.conf
+    fi
+  fi
+  if [ -n "${MARTA_OMNIVOICE_REF_AUDIO:-}" ] && [ -f "${MARTA_OMNIVOICE_REF_AUDIO}" ]; then
+    install -m 644 "$MARTA_OMNIVOICE_REF_AUDIO" /mnt/floor/usr/local/share/marta/voice/pl-reference.wav
+    printf 'MARTA_OMNIVOICE_REF_AUDIO=/usr/local/share/marta/voice/pl-reference.wav\n' >> /mnt/floor/etc/marta/voice.conf
+  fi
+  for kv in "MARTA_OMNIVOICE_DEVICE=${MARTA_OMNIVOICE_DEVICE:-}" \
+            "MARTA_OMNIVOICE_NUM_STEP=${MARTA_OMNIVOICE_NUM_STEP:-}" \
+            "MARTA_OMNIVOICE_SPEED=${MARTA_OMNIVOICE_SPEED:-}"; do
+    if [ -n "${kv#*=}" ]; then printf '%s\n' "$kv" >> /mnt/floor/etc/marta/voice.conf; fi
+  done
   chmod 644 /mnt/floor/etc/marta/voice.conf
 fi
 if [ ! -x "$REPO_DIR/tx/target/release/marta" ] && command -v cargo >/dev/null 2>&1; then
