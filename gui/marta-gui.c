@@ -252,6 +252,67 @@ static void send_utterance(GtkWidget *widget, gpointer data) {
     g_thread_unref(g_thread_new("marta-ipc", worker, copy));
 }
 
+static void close_persona(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    gtk_window_destroy(GTK_WINDOW(data));
+}
+
+static void show_persona(GtkWidget *widget, gpointer data) {
+    (void)widget;
+    GtkApplication *app = GTK_APPLICATION(data);
+    const char *path = getenv("MARTA_PERSONA");
+    if (!path || !*path) path = "/usr/share/marta/PERSONA.md";
+
+    char *text = NULL;
+    if (!g_file_get_contents(path, &text, NULL, NULL) || !text) {
+        text = g_strdup("The persona file is not installed yet.\n\nExpected at /usr/share/marta/PERSONA.md\n\nRun `marta persona` from the terminal.");
+    }
+
+    GtkWidget *dialog = gtk_application_window_new(app);
+    gtk_window_set_title(GTK_WINDOW(dialog), "Marta Dworak — Persona");
+    gtk_window_set_transient_for(GTK_WINDOW(dialog), GTK_WINDOW(window_widget));
+    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
+    gtk_window_set_default_size(GTK_WINDOW(dialog), 820, 720);
+
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    gtk_widget_add_css_class(box, "persona-dialog");
+    gtk_widget_set_margin_top(box, 24);
+    gtk_widget_set_margin_bottom(box, 24);
+    gtk_widget_set_margin_start(box, 28);
+    gtk_widget_set_margin_end(box, 28);
+
+    GtkWidget *heading = gtk_label_new("MARTA DWORAK — PERSONA");
+    gtk_widget_add_css_class(heading, "persona-title");
+    gtk_box_append(GTK_BOX(box), heading);
+
+    GtkWidget *scrolled = gtk_scrolled_window_new();
+    gtk_widget_set_vexpand(scrolled, TRUE);
+    gtk_widget_add_css_class(scrolled, "history");
+    GtkWidget *view = gtk_text_view_new();
+    gtk_text_view_set_editable(GTK_TEXT_VIEW(view), FALSE);
+    gtk_text_view_set_cursor_visible(GTK_TEXT_VIEW(view), FALSE);
+    gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view), GTK_WRAP_WORD_CHAR);
+    gtk_widget_set_margin_top(view, 16);
+    gtk_widget_set_margin_bottom(view, 16);
+    gtk_widget_set_margin_start(view, 18);
+    gtk_widget_set_margin_end(view, 18);
+    gtk_widget_add_css_class(view, "persona-text");
+    GtkTextBuffer *buf = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
+    gtk_text_buffer_set_text(buf, text, -1);
+    g_free(text);
+    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scrolled), view);
+    gtk_box_append(GTK_BOX(box), scrolled);
+
+    GtkWidget *close = gtk_button_new_with_label("Close");
+    gtk_widget_set_halign(close, GTK_ALIGN_END);
+    gtk_widget_add_css_class(close, "send");
+    g_signal_connect(close, "clicked", G_CALLBACK(close_persona), dialog);
+    gtk_box_append(GTK_BOX(box), close);
+
+    gtk_window_set_child(GTK_WINDOW(dialog), box);
+    gtk_window_present(GTK_WINDOW(dialog));
+}
+
 static void activate(GtkApplication *app, gpointer user_data) {
     (void)user_data;
     window_widget = gtk_application_window_new(app);
@@ -300,6 +361,10 @@ static void activate(GtkApplication *app, gpointer user_data) {
     gtk_widget_add_css_class(entry_widget, "entry");
     g_signal_connect(entry_widget, "activate", G_CALLBACK(send_utterance), NULL);
     gtk_box_append(GTK_BOX(row), entry_widget);
+    GtkWidget *persona_button = gtk_button_new_with_label("Persona");
+    gtk_widget_add_css_class(persona_button, "persona");
+    g_signal_connect(persona_button, "clicked", G_CALLBACK(show_persona), app);
+    gtk_box_append(GTK_BOX(row), persona_button);
     send_button = gtk_button_new_with_label("Send");
     gtk_widget_add_css_class(send_button, "send");
     g_signal_connect(send_button, "clicked", G_CALLBACK(send_utterance), NULL);
@@ -324,6 +389,11 @@ static void activate(GtkApplication *app, gpointer user_data) {
         ".send:hover { background-color: #c21a2b; }"
         ".send:disabled { background-color: #3d0c12; color: #a98b8f; }"
         ".odra { font-size: 12px; letter-spacing: 1px; color: #9fb6c9; }"
+        ".persona { background-color: #120b0c; color: #9fb6c9; border: 1px solid #2b3d4a; border-radius: 10px; padding: 10px 16px; }"
+        ".persona:hover { background-color: #182530; }"
+        ".persona-dialog { background-color: #050505; }"
+        ".persona-title { font-size: 22px; font-weight: 700; letter-spacing: 3px; color: #d21f2f; }"
+        ".persona-text { background-color: transparent; color: #f4dfe2; font-size: 14px; }"
     );
     gtk_style_context_add_provider_for_display(
         gdk_display_get_default(), GTK_STYLE_PROVIDER(css),

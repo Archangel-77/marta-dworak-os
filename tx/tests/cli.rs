@@ -39,9 +39,21 @@ fn help_lists_commands() {
         "preview",
         "cancel",
         "transcript",
+        "persona",
     ] {
         assert!(s.contains(c), "help missing {c}");
     }
+}
+
+#[test]
+fn persona_prints_covenant() {
+    let out = Command::new(bin()).arg("persona").output().unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8_lossy(&out.stdout);
+    assert!(s.contains("Marta Dworak — the covenant persona"));
+    assert!(s.contains("Thank you for showing me how to walk again"));
+    assert!(s.contains("Polish accent"));
+    assert!(s.contains("The resolver rule"));
 }
 
 #[test]

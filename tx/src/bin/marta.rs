@@ -18,12 +18,15 @@ use std::process::{Command, ExitCode};
 const DEDICATION: &str =
     "Thank you for showing me how to walk again, on the path to the mountain...";
 
+const PERSONA: &str = include_str!("../../../PERSONA.md");
+
 const USAGE: &str = "\
 marta — speak to the OS.
 
   marta            talk to the OS (default)
   marta wizard     first-run setup: name, model, mode
   marta help       this text
+  marta persona    show the Marta Dworak persona and covenant
   marta status     person, mode, model, daemon, queue, journal summary
   marta cancel     clear queued utterances in the daemon backlog
   marta transcript show | export <file> | clear local session transcript
@@ -59,6 +62,13 @@ fn main() -> ExitCode {
         }
         Some("help") | Some("--help") | Some("-h") => {
             println!("\"{DEDICATION}\"\n\n{USAGE}");
+            ExitCode::SUCCESS
+        }
+        Some("persona") => {
+            print!("{PERSONA}");
+            if !PERSONA.ends_with('\n') {
+                println!();
+            }
             ExitCode::SUCCESS
         }
         Some("status") => {

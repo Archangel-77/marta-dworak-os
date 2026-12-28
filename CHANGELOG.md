@@ -63,6 +63,9 @@ CLI or image layout, and breaking changes are called out in release notes.
   Plasma/System Settings remain underneath for customization, ttyS0 remains
   the passwordless recovery path, and `MARTA_GUI=off` builds the text-only
   console.
+- Persona access: `marta persona` prints the embedded covenant persona, the
+  GTK4 shell has a **Persona** reader dialog, and `build-floor.sh` installs
+  `PERSONA.md` at `/usr/share/marta/PERSONA.md` for offline reference.
 - Wrocław/Odra tribute inspired by the Osoba Odra river-personhood movement:
   a flowing river ribbon in the black/red wallpaper, the original line `For
   the Odra — because a river is a person too.` in SDDM, the GTK4 shell, and

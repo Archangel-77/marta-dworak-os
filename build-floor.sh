@@ -130,6 +130,10 @@ if [ "$GUI_MODE" != "off" ] && [ -f "$REPO_DIR/gui/marta-gui.c" ]; then
     echo "WARN: gcc/libgtk-4-dev not found on build host; GUI layer disabled" >&2
   fi
 fi
+if [ -f "$REPO_DIR/PERSONA.md" ]; then
+  install -d -m 755 /mnt/floor/usr/share/marta
+  install -m 644 "$REPO_DIR/PERSONA.md" /mnt/floor/usr/share/marta/PERSONA.md
+fi
 if [ ! -x "$REPO_DIR/tx/target/release/marta" ] && command -v cargo >/dev/null 2>&1; then
   (cd "$REPO_DIR/tx" && cargo build --release >/dev/null 2>&1) || true
 fi

@@ -34,7 +34,10 @@ top. The language core and text recovery remain intact.
   [odra.md](odra.md).
 - **GTK4 client:** `gui/marta-gui.c` has the dedication and a chat history/input
   layout. It sends utterances to `marta-daemon` over `/run/marta.sock`, so all
-  changes still go through the transaction/journal layer (I1/I3).
+  changes still go through the transaction/journal layer (I1/I3). The
+  **Persona** button beside Send opens a scrollable reader for
+  `/usr/share/marta/PERSONA.md`; the same text is available from `marta
+  persona` and is installed into the image by `build-floor.sh`.
 - **IPC permissions:** the `marta-ipc` group owns the daemon socket (mode
   `0660`); `marta` is a member. The daemon runs as root with
   `Group=marta-ipc`. If the daemon is offline, the GUI queues locally in

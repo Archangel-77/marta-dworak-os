@@ -7,6 +7,7 @@ All commands honor `MARTA_ROOT` (default `/var/lib/marta`) and `MARTA_USER`
 | --- | --- |
 | `marta` | interactive language loop (`marta> ` prompt, Ctrl-D exits cleanly) |
 | `marta wizard` | first-run setup: name, model, mode tier |
+| `marta persona` | print the Marta Dworak covenant persona (same text installed at `/usr/share/marta/PERSONA.md`) |
 | `marta status` | person, requested/effective mode, model availability, hardware tier, journal size, queue depth, daemon online/offline |
 | `marta cancel` | clear queued utterances (asks daemon via IPC, or clears queue directly if offline) |
 | `marta transcript [show [n]\|export <file>\|clear]` | local session transcript under `<root>/session.log`; set `MARTA_REDACT=1` on export to mask emails/IPv4; disable writes with `MARTA_TRANSCRIPT=0` |

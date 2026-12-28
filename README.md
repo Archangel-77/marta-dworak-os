@@ -24,7 +24,7 @@ the text recovery path. The model speaks as her — see
 | [build-usb.sh](build-usb.sh) | Builds a GPT/FAT32 bootable USB installer image from the ISO |
 | [install.sh](install.sh) | One-command installer: floor + CLI + model + wizard |
 | [INSTALL.md](INSTALL.md) | Install and bare-metal USB instructions |
-| [PERSONA.md](PERSONA.md) | The Marta Dworak covenant persona for the model |
+| [PERSONA.md](PERSONA.md) | The Marta Dworak covenant persona; inside the OS read it with `marta persona` or the GUI **Persona** button (installed at `/usr/share/marta/PERSONA.md`) |
 | [docs/gui.md](docs/gui.md) | Graphical interface: Plasma 6 Wayland + SDDM + GTK4 shell, HDR, text fallback |
 | [docs/odra.md](docs/odra.md) | Wrocław's Odra river tribute, inspired by Osoba Odra |
 | [HARDWARE_TEST.md](HARDWARE_TEST.md) | Physical-machine validation checklist |
