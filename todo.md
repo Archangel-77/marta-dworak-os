@@ -909,12 +909,12 @@ build.
 - [ ] **SEC4 [P1] Physical Secure Boot/TPM enrollment helper.**
       Add `marta sb status/enroll` guidance/tooling for real firmware, test shim/
       MOK/custom-key paths on physical hardware, and verify TPM unseal/recovery.
-      Status: `marta sb status|enroll-mok|enroll-db|verify-keys` helper + docs
-      implemented and host-tested; signed shim/UKI QEMU verification passed for
-      floor and installer ISO (`Secure Boot is enabled`, kernel lockdown), and
-      public certs are in `dist/secureboot/`. Physical MOK/MokManager/db
-      enrollment and TPM recovery on the target PC remain pending (requires
-      user's hardware).
+      Status: default `MARTA_SB_MODE=auto` uses Debian's Microsoft-signed shim
+      + Debian-signed GRUB/kernel, validated in OVMF Secure Boot with default
+      Microsoft keys only (floor reaches login, ISO/USB installer boot, no
+      enrollment needed). `marta sb status|enroll-mok|enroll-db|verify-keys`
+      helper + docs cover custom-key modes. Physical TPM unseal/recovery and
+      firmware-specific checks on the target PC remain pending.
 - [x] **[NEXT-BATCH]** **SEC5 [P2] DNS/VPN privacy settings.**
       Add optional DNS-over-TLS via systemd-resolved and WireGuard/VPN profiles
       with clear leak-protection/limitations documentation.

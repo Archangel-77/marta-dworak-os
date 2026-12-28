@@ -60,6 +60,15 @@ help) are enabled by default and can be skipped with `MARTA_EXTRAS=off`; see
 - **Incremental Rust binaries:** the Cargo cache in `tx/target` is reused;
   only changed crates are recompiled.
 
+## Secure Boot default
+
+Builds default to `MARTA_SB_MODE=auto`, using the Debian Microsoft-signed
+shim, Debian-signed GRUB, and Debian-signed kernel so UEFI Secure Boot works
+with factory Microsoft keys and no enrollment. Build hosts need
+`shim-signed` and `grub-efi-amd64-signed` (installed automatically by
+`build-floor.sh`); use `MARTA_SB_MODE=off` for an unsigned image or the custom
+`uki|shim|both` modes for custom keys. See [SECURE_BOOT.md](SECURE_BOOT.md).
+
 ## Air-gapped / offline build
 
 1. Pre-install the host packages and Rust toolchain.

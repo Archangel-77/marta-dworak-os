@@ -1,7 +1,22 @@
 # Secure Boot signing
 
-The default image remains unsigned for easiest development/BIOS testing. Signed
-UEFI boot is built by enabling `MARTA_SB_MODE`:
+**Default (`MARTA_SB_MODE=auto`, automatic Secure Boot):** the floor, installer
+ISO, and USB image use the **Debian signed boot chain** that firmware already
+trusts out of the box: the Microsoft-signed Debian **shim**
+(`/usr/lib/shim/shimx64.efi.signed`), Debian-signed **GRUB**
+(`/usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed`), and the Debian-signed
+**kernel** (`linux-image-amd64`). The ESP carries `EFI/BOOT/BOOTX64.EFI`
+(shim), `EFI/BOOT/grubx64.efi` (signed GRUB), and `EFI/debian/grub.cfg` (plus
+`vmlinuz`/`initrd-inst.img` for installers). **No MOK/db enrollment is needed**
+on a PC with factory Microsoft Secure Boot keys, so Secure Boot can stay ON
+permanently (including while booting Windows).
+
+Validated in QEMU/OVMF with only the default Microsoft keys (`OVMF_VARS_4M.ms.fd`
++ `--sb`, no custom certs): signed floor boots to the login prompt with
+`EFI stub: UEFI Secure Boot is enabled` and kernel lockdown; installer ISO and
+USB image boot the installer kernel/initrd under Secure Boot.
+
+Optional custom-key modes remain available with `MARTA_SB_MODE`:
 
 - **`uki`** - custom-key signed Unified Kernel Image (kernel+initrd+cmdline in
   one PE) as `EFI/BOOT/BOOTX64.EFI`; firmware must trust the `db` certificate
@@ -13,8 +28,20 @@ UEFI boot is built by enabling `MARTA_SB_MODE`:
 - **`both`** - shim/MOK is the default UEFI path, and the db-signed UKI is also
   shipped at `EFI/marta/marta-db.efi` for firmware that trusts only the custom
   db key.
+- **`off`** - unsigned development image (requires Secure Boot off).
 
-## Build signed images
+## Build images
+
+Auto Secure Boot is the default (needs host packages `shim-signed` and
+`grub-efi-amd64-signed`; `build-floor.sh` installs them if missing):
+
+```bash
+./build-floor.sh
+./build-iso.sh
+./build-usb.sh
+```
+
+Custom-key signed modes:
 
 ```bash
 scripts/sb-keys.sh                 # creates /opt/marta/sb/{db,mok}.{key,crt,der}

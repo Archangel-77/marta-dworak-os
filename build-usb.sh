@@ -99,7 +99,7 @@ grub-install --target=x86_64-efi \
   --boot-directory="$MNT/boot" \
   --removable --no-nvram \
   --modules="part_gpt fat search search_fs_uuid linux normal configfile echo"
-if [ -d "$WORK/EFI/marta" ]; then
+if [ -d "$WORK/EFI/marta" ] || [ -d "$WORK/EFI/debian" ]; then
   rm -rf "$MNT/EFI"
   cp -a "$WORK/EFI" "$MNT/EFI"
   echo "Secure Boot USB layout copied from ISO"

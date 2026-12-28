@@ -8,11 +8,16 @@ CLI or image layout, and breaking changes are called out in release notes.
 
 ### Verified
 
-- Signed Secure Boot (`MARTA_SB_MODE=both`) rebuild: floor 8.0 GiB, compressed
-  2.8 GiB, ISO 3.5 GiB, USB 3.4 GiB. Prompt-driven `check-os.sh` passes
-  **66/66** checks under BIOS + UEFI. Signed floor and installer ISO booted
-  under OVMF Secure Boot with `EFI stub: UEFI Secure Boot is enabled` and
-  kernel lockdown confirmed.
+- **Automatic Secure Boot** (`MARTA_SB_MODE=auto`, new default): Debian
+  Microsoft-signed shim + Debian-signed GRUB + Debian-signed kernel chain; no
+  MOK/db enrollment required on PCs with factory Microsoft keys. Floor, ISO,
+  and USB image all boot under OVMF Secure Boot using only default Microsoft
+  keys (`Secure Boot is enabled`, kernel lockdown); prompt-driven `check-os.sh`
+  passes **66/66** under BIOS + UEFI. Final artifacts: floor 8.0 GiB
+  (compressed 2.8 GiB), ISO 3.1 GiB, USB 3.2 GiB.
+- Custom-key signed Secure Boot (`MARTA_SB_MODE=both`) remains available:
+  floor/ISO booted under OVMF with pre-enrolled MOK/db keys, `EFI stub: UEFI
+  Secure Boot is enabled` and kernel lockdown confirmed.
 - Rebuilt floor/ISO/USB with the full Plasma + apps + daily-driver stack;
   `check-os.sh` passes under BIOS and UEFI. Final floor uses
   5.3 GiB of 7.9 GiB (71%); graphical QEMU screenshot confirms the black/red

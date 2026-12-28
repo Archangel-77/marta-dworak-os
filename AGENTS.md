@@ -101,6 +101,10 @@ results and any truly untestable hardware-only items before rebuilding.
 - Floor rootfs is minbase-only: needs `systemd systemd-sysv initramfs-tools kmod` (+`linux-image-amd64`).
 - `build-floor.sh` finds Cargo at `/root/.cargo/bin` or `PATH` and fails if the
   release build fails; apt/Chrome caches live under `/var/cache/marta-apt`.
+- Secure Boot defaults to `MARTA_SB_MODE=auto` (Debian Microsoft-signed shim +
+  Debian-signed GRUB/kernel; boots with factory Microsoft keys, no enrollment).
+  Host packages `shim-signed` + `grub-efi-amd64-signed` are installed by
+  `build-floor.sh`; custom modes remain `off|uki|shim|both`.
 - Never boot `floor.raw` directly for verification: guest writes on ext2 corrupt
   it. Always use a qcow2 overlay (`build-floor.sh` and `check-os.sh` do this).
 - `check-os.sh` waits 25s before login because signed UKI/shim boot is slower;

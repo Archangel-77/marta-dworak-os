@@ -21,6 +21,9 @@ if [ ! -d "$FLOOR/etc" ]; then
 fi
 
 # 2. Kernel + modules (derive KVER from what is actually installed)
+if [ "$(sb_mode)" = "auto" ]; then
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq shim-signed grub-efi-amd64-signed >/dev/null
+fi
 apt-get install -y -qq linux-image-amd64 initramfs-tools kmod grub-pc-bin grub-efi-amd64-bin grub2-common dosfstools >/dev/null
 KVER=$(ls /lib/modules/ | grep -E 'deb13-amd64$' | sort -V | tail -1)
 cp "/boot/vmlinuz-$KVER" "$FLOOR/boot/vmlinuz"
@@ -737,18 +740,34 @@ grub-install --target=i386-pc \
   --boot-directory=/mnt/floor/boot \
   --modules="part_gpt ext2 search search_fs_uuid linux normal configfile echo" \
   "$LOOP"
-grub-install --target=x86_64-efi \
-  --efi-directory=/mnt/floor-esp \
-  --boot-directory=/mnt/floor/boot \
-  --removable --no-nvram \
-  --modules="part_gpt fat ext2 search search_fs_uuid search_fs_file chain linux normal configfile echo"
-mkdir -p /mnt/floor-esp/EFI/BOOT
-cp /mnt/floor/boot/grub/grub.cfg /mnt/floor-esp/EFI/BOOT/grub.cfg
-if [ "$(sb_mode)" != "off" ]; then
-  cp /mnt/floor-esp/EFI/BOOT/BOOTX64.EFI /tmp/marta-floor-grub.efi
-  sb_prepare_efi /mnt/floor-esp /mnt/floor/boot/vmlinuz "/mnt/floor/boot/initrd.img-$KVER" \
-    "root=UUID=$ROOT_UUID rw console=ttyS0,115200n8 console=tty0" /tmp/marta-floor-grub.efi
-  echo "Secure Boot floor layout: mode=$(sb_mode)"
+if [ "$(sb_mode)" = "auto" ]; then
+  sb_debian_files_ok || { echo "build-floor: missing Debian signed shim/GRUB (shim-signed grub-efi-amd64-signed)" >&2; exit 1; }
+  mkdir -p /mnt/floor-esp/EFI/BOOT /mnt/floor-esp/EFI/debian
+  cp /usr/lib/shim/shimx64.efi.signed /mnt/floor-esp/EFI/BOOT/BOOTX64.EFI
+  cp /usr/lib/grub/x86_64-efi-signed/grubx64.efi.signed /mnt/floor-esp/EFI/BOOT/grubx64.efi
+  cat > /mnt/floor-esp/EFI/debian/grub.cfg <<EOF
+set timeout=2
+search --no-floppy --fs-uuid --set=root $ROOT_UUID
+menuentry "Marta Dworak" {
+  linux /boot/vmlinuz root=UUID=$ROOT_UUID rw console=ttyS0,115200n8 console=tty0
+  initrd /boot/initrd.img-$KVER
+}
+EOF
+  echo "Secure Boot floor layout: mode=auto (Debian Microsoft-signed shim + Debian-signed GRUB/kernel; no enrollment)"
+else
+  grub-install --target=x86_64-efi \
+    --efi-directory=/mnt/floor-esp \
+    --boot-directory=/mnt/floor/boot \
+    --removable --no-nvram \
+    --modules="part_gpt fat ext2 search search_fs_uuid search_fs_file chain linux normal configfile echo"
+  mkdir -p /mnt/floor-esp/EFI/BOOT
+  cp /mnt/floor/boot/grub/grub.cfg /mnt/floor-esp/EFI/BOOT/grub.cfg
+  if [ "$(sb_mode)" != "off" ]; then
+    cp /mnt/floor-esp/EFI/BOOT/BOOTX64.EFI /tmp/marta-floor-grub.efi
+    sb_prepare_efi /mnt/floor-esp /mnt/floor/boot/vmlinuz "/mnt/floor/boot/initrd.img-$KVER" \
+      "root=UUID=$ROOT_UUID rw console=ttyS0,115200n8 console=tty0" /tmp/marta-floor-grub.efi
+    echo "Secure Boot floor layout: mode=$(sb_mode)"
+  fi
 fi
 umount /mnt/floor/sys /mnt/floor/proc /mnt/floor/dev
 umount /mnt/floor-esp
