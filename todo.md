@@ -575,3 +575,33 @@ without blocking offline boot or exposing inbound services.
   fallback.
 - `bash -n build-floor.sh check-os.sh`, GTK compile, clippy, and Rust tests
   pass. Images were not rebuilt per instruction, so N5 remains open.
+
+### Desktop apps pass (2026-12-28)
+
+Goal: add an email client, official Google Chrome with Google-account sign-in
+support, and a Plasma-friendly video player for YouTube/Twitch URLs.
+
+- [x] **A1 [P1] Email client.**
+      Install Thunderbird ESR (`thunderbird`) plus English/Polish hunspell
+      dictionaries when available; document account setup and Plasma launch.
+- [x] **A2 [P1] Official Google Chrome.**
+      Download/copy `google-chrome-stable_current_amd64.deb` from the official
+      Google URL (or `MARTA_CHROME_DEB` local path), optional SHA-256 check,
+      install it inside the floor with `--no-install-recommends`, and keep the
+      build moving with a warning if unavailable offline.
+- [x] **A3 [P1] Video playback for YouTube/Twitch.**
+      Install KDE-native Haruna (libmpv/Qt6), `yt-dlp`, `ffmpeg`, and `mpv`;
+      Haruna opens stream URLs through yt-dlp and integrates with Plasma.
+- [x] **A4 [P1] Build controls and docs.**
+      Add `MARTA_APPS=off` opt-out, `MARTA_CHROME_DEB`/`MARTA_CHROME_SHA256`
+      build variables, `docs/apps.md`, README/building/CHANGELOG updates, and
+      note apps are only installed in GUI builds.
+- [ ] **A5 [P1] Post-rebuild verification.**
+      After final image rebuild verify Thunderbird, Chrome Google sign-in,
+      and Haruna/yt-dlp playback under the installed Plasma session.
+
+#### Desktop apps verification (2026-12-28)
+
+- Source wiring complete in `build-floor.sh`; official Chrome `.deb` URL
+  checked reachable (HTTP 200, ~145 MiB). Shell syntax, GTK compile, clippy,
+  and Rust tests pass. Images intentionally not rebuilt, so A5 remains open.

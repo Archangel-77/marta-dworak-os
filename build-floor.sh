@@ -9,6 +9,7 @@ REPO_DIR=$(cd "$(dirname "$0")" && pwd)
 GUI_MODE="${MARTA_GUI:-plasma}"
 VOICE_MODE="${MARTA_VOICE:-0}"
 NET_MODE="${MARTA_NETWORK:-on}"
+APPS_MODE="${MARTA_APPS:-on}"
 source "$REPO_DIR/scripts/sb-lib.sh"
 sb_require
 
@@ -56,6 +57,26 @@ mount --bind /dev /mnt/floor/dev
 mount -t proc proc /mnt/floor/proc
 mount -t sysfs sys /mnt/floor/sys
 cp /etc/resolv.conf /mnt/floor/etc/resolv.conf
+if [ "$APPS_MODE" != "off" ] && [ "$GUI_MODE" != "off" ]; then
+  rm -f /mnt/floor/tmp/marta-chrome.deb
+  if [ -n "${MARTA_CHROME_DEB:-}" ] && [ -f "${MARTA_CHROME_DEB}" ]; then
+    cp "$MARTA_CHROME_DEB" /mnt/floor/tmp/marta-chrome.deb
+  elif command -v curl >/dev/null 2>&1; then
+    if ! curl -fsSL --max-time 240 -o /mnt/floor/tmp/marta-chrome.deb \
+        "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"; then
+      rm -f /mnt/floor/tmp/marta-chrome.deb
+      echo "WARN: Google Chrome download failed; floor will build without Chrome (set MARTA_CHROME_DEB for offline builds)" >&2
+    fi
+  else
+    echo "WARN: curl not available and MARTA_CHROME_DEB not set; Chrome will be skipped" >&2
+  fi
+  if [ -s /mnt/floor/tmp/marta-chrome.deb ] && [ -n "${MARTA_CHROME_SHA256:-}" ]; then
+    if ! printf '%s  %s\n' "$MARTA_CHROME_SHA256" /mnt/floor/tmp/marta-chrome.deb | sha256sum -c - >/dev/null 2>&1; then
+      rm -f /mnt/floor/tmp/marta-chrome.deb
+      echo "WARN: Google Chrome SHA-256 mismatch; Chrome will be skipped" >&2
+    fi
+  fi
+fi
 chroot /mnt/floor /bin/bash -c "
   sed -i 's/ main\$/ main contrib non-free-firmware/' /etc/apt/sources.list 2>/dev/null || true
   DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
@@ -90,6 +111,12 @@ chroot /mnt/floor /bin/bash -c "
       if apt-cache show \"\$p\" >/dev/null 2>&1; then NET_PKGS=\"\$NET_PKGS \$p\"; fi
     done
   fi
+  APP_PKGS=''
+  if [ \"$APPS_MODE\" != 'off' ] && [ \"$GUI_MODE\" != 'off' ]; then
+    for p in thunderbird hunspell-en-us hunspell-pl haruna yt-dlp ffmpeg mpv; do
+      if apt-cache show \"\$p\" >/dev/null 2>&1; then APP_PKGS=\"\$APP_PKGS \$p\"; fi
+    done
+  fi
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs \$GPU_PKGS >/dev/null
   if [ -n \"\$GUI_PKGS\" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$GUI_PKGS >/dev/null
@@ -99,6 +126,17 @@ chroot /mnt/floor /bin/bash -c "
   fi
   if [ -n \"\$NET_PKGS\" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$NET_PKGS >/dev/null
+  fi
+  if [ -n \"\$APP_PKGS\" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$APP_PKGS >/dev/null
+  fi
+  if [ -s /tmp/marta-chrome.deb ]; then
+    if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /tmp/marta-chrome.deb >/dev/null; then
+      echo 'Google Chrome installed'
+    else
+      echo 'WARN: Google Chrome package installation failed' >&2
+    fi
+    rm -f /tmp/marta-chrome.deb
   fi
   groupadd -f marta-ipc
   groupadd -f netdev

@@ -66,6 +66,11 @@ CLI or image layout, and breaking changes are called out in release notes.
 - Persona access: `marta persona` prints the embedded covenant persona, the
   GTK4 shell has a **Persona** reader dialog, and `build-floor.sh` installs
   `PERSONA.md` at `/usr/share/marta/PERSONA.md` for offline reference.
+- Desktop apps in graphical builds: Thunderbird email client with hunspell
+  dictionaries, official Google Chrome stable downloaded from Google (or
+  supplied offline via `MARTA_CHROME_DEB` with optional SHA-256 verification),
+  and KDE-native Haruna + yt-dlp + ffmpeg + mpv for YouTube/Twitch/local video;
+  `MARTA_APPS=off` opt-out and `docs/apps.md` guide.
 - Basic networking: NetworkManager, Plasma NetworkManager applet, wired DHCP,
   Wi-Fi (`wpasupplicant`, `iw`, `rfkill`, conditional non-free-firmware
   packages), systemd-resolved DNS, CLI tools (`ip`, `ping`, `curl`, `nmcli`),
