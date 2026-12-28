@@ -33,12 +33,13 @@ qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/bios.qcow2"
 (
   nap 12; printf 'root\n'; nap 3
   printf 'echo ===CHECK===\n'; nap 1
-  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer marta-console.service serial-getty@ttyS0.service; do echo SVC:$s=$(systemctl is-active $s); done\n'; nap 3
+  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer marta-health.service marta-console.service serial-getty@ttyS0.service; do echo SVC:$s=$(systemctl is-active $s); done\n'; nap 3
   printf 'marta mode cautious\n'; nap 1
   printf 'marta mode\n'; nap 1
   printf 'marta-doctor\n'; nap 4
   printf 'echo "write the word hello into note.txt" | marta\n'; nap 35
   printf 'echo NOTE=$(cat /var/lib/marta/note.txt 2>/dev/null)\n'; nap 1
+  printf 'echo TAMPER > /var/lib/marta/note.txt; marta-watchdog /var/lib/marta; echo NOTE2=$(cat /var/lib/marta/note.txt 2>/dev/null)\n'; nap 3
   printf 'systemctl stop ollama\n'; nap 2
   printf 'echo "write bye" | marta\n'; nap 2
   printf 'echo QUEUE_BEGIN; cat /var/lib/marta/queue.jsonl; echo QUEUE_END\n'; nap 1
@@ -49,6 +50,7 @@ check "$WORK/bios.log" "Genesis login:" "BIOS: passwordless login prompt on ttyS
 check "$WORK/bios.log" "SVC:marta-daemon.service=active" "service: marta-daemon active"
 check "$WORK/bios.log" "SVC:ollama.service=active" "service: ollama active"
 check "$WORK/bios.log" "SVC:marta-watchdog.timer=active" "service: marta-watchdog.timer active"
+check "$WORK/bios.log" "SVC:marta-health.service=active" "service: marta-health declared healthy"
 check "$WORK/bios.log" "SVC:marta-console.service=active" "service: marta-console active on tty1"
 check "$WORK/bios.log" "SVC:serial-getty@ttyS0.service=active" "service: serial-getty@ttyS0 active"
 check "$WORK/bios.log" "mode: cautious" "mode: cautious persists across calls"
@@ -56,6 +58,8 @@ check "$WORK/bios.log" "reduced mode" "mode: reduced vocabulary announced"
 check "$WORK/bios.log" "== result:" "marta-doctor produced report"
 check "$WORK/bios.log" "0 fail" "marta-doctor: 0 failures"
 check "$WORK/bios.log" "NOTE=hello" "model resolution wrote note.txt"
+check "$WORK/bios.log" "reconciled" "failure injection: watchdog reverted tampered file"
+check "$WORK/bios.log" "NOTE2=hello" "failure injection: journal truth restored"
 check "$WORK/bios.log" "queued that for when it returns" "model absent: utterance queued"
 check "$WORK/bios.log" "QUEUE_END" "queue file readable"
 

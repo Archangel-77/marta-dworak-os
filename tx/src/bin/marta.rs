@@ -1,6 +1,7 @@
 // marta — the one command surface of the OS.
 // Subcommands: wizard, help, mode, revert, log, upgrade, uninstall, why.
 use marta_dworak_tx::gate::Gate;
+use marta_dworak_tx::ipc::{self, Request};
 use marta_dworak_tx::journal::PersonJournals;
 use marta_dworak_tx::mode::Mode;
 use marta_dworak_tx::persist::Persist;
@@ -20,7 +21,9 @@ marta — speak to the OS.
   marta            talk to the OS (default)
   marta wizard     first-run setup: name, model, mode
   marta help       this text
-  marta status     person, mode, model, queue, journal summary
+  marta status     person, mode, model, daemon, queue, journal summary
+  marta cancel     clear queued utterances in the daemon backlog
+  marta transcript show | export <file> | clear local session transcript
   marta mode       show or set the mode tier
   marta model      status/list | full | reduced | import <gguf> [name]
   marta bind       list | show <name> | set <name> <value> | unset <name>
@@ -28,6 +31,7 @@ marta — speak to the OS.
   marta revert     undo the last transaction
   marta log        show the journal tail (alias: history)
   marta explain    explain the last transaction and its diff
+  marta preview    resolve an utterance and show the planned ops (dry-run)
   marta verify     check journal integrity against disk
   marta export     write the journal to a JSON file
   marta import     validate and install a JSON journal file
@@ -57,6 +61,14 @@ fn main() -> ExitCode {
             status();
             ExitCode::SUCCESS
         }
+        Some("cancel") => {
+            cancel();
+            ExitCode::SUCCESS
+        }
+        Some("transcript") => {
+            transcript_cmd(&args[1..]);
+            ExitCode::SUCCESS
+        }
         Some("mode") => {
             mode(&args[1..]);
             ExitCode::SUCCESS
@@ -84,6 +96,13 @@ fn main() -> ExitCode {
         Some("explain") => {
             explain();
             ExitCode::SUCCESS
+        }
+        Some("preview") => {
+            if preview(&args[1..]) {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
         }
         Some("verify") => {
             if verify_journal() {
@@ -184,6 +203,18 @@ fn talk() {
             Some(Ok(_)) => continue,
             _ => break,
         };
+        if let Some(resp) = ipc::send(
+            &r,
+            &Request::Utterance {
+                utterance: utterance.clone(),
+            },
+        ) {
+            if !resp.message.is_empty() {
+                println!("{}", resp.message);
+            }
+            append_session(&r, &utterance, &resp.message);
+            continue;
+        }
         let _guard = gate.enter();
         let (mode, resolver) = effective_mode(&r);
         if !resolver.model_available() {
@@ -586,6 +617,108 @@ fn model_cmd(args: &[String]) {
     }
 }
 
+fn append_session(root: &Path, utterance: &str, reply: &str) {
+    if env::var("MARTA_TRANSCRIPT").ok().as_deref() == Some("0") {
+        return;
+    }
+    let path = root.join("session.log");
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(
+            f,
+            "user: {}\nmarta: {}\n---",
+            utterance.trim(),
+            reply.trim()
+        );
+    }
+}
+
+fn cancel() {
+    let r = root();
+    match ipc::send(&r, &Request::Cancel) {
+        Some(resp) => println!("{}", resp.message),
+        None => {
+            let qp = r.join("queue.jsonl");
+            let n = fs::read_to_string(&qp)
+                .unwrap_or_default()
+                .lines()
+                .filter(|l| !l.trim().is_empty())
+                .count();
+            let _ = fs::write(&qp, "");
+            println!("cancelled {n} queued utterance(s) (daemon offline)");
+        }
+    }
+}
+
+fn is_ipv4(tok: &str) -> bool {
+    let parts: Vec<&str> = tok.split('.').collect();
+    parts.len() == 4
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()))
+}
+
+fn redact(text: &str) -> String {
+    text.lines()
+        .map(|line| {
+            line.split_whitespace()
+                .map(|tok| {
+                    if tok.contains('@') || is_ipv4(tok) {
+                        "[redacted]"
+                    } else {
+                        tok
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn transcript_cmd(args: &[String]) {
+    let r = root();
+    let path = r.join("session.log");
+    match args.first().map(|s| s.as_str()) {
+        None | Some("show") => {
+            let n = args
+                .get(1)
+                .and_then(|s| s.parse::<usize>().ok())
+                .unwrap_or(50);
+            let data = fs::read_to_string(&path).unwrap_or_default();
+            if data.trim().is_empty() {
+                println!("transcript: empty");
+                return;
+            }
+            let lines: Vec<&str> = data.lines().collect();
+            let start = lines.len().saturating_sub(n);
+            for l in &lines[start..] {
+                println!("{l}");
+            }
+        }
+        Some("export") => {
+            let Some(file) = args.get(1) else {
+                eprintln!("usage: marta transcript export <file>");
+                return;
+            };
+            let data = fs::read_to_string(&path).unwrap_or_default();
+            let out = if env::var("MARTA_REDACT").ok().as_deref() == Some("1") {
+                redact(&data)
+            } else {
+                data
+            };
+            match fs::write(file, out) {
+                Ok(()) => println!("transcript: exported to {file}"),
+                Err(e) => eprintln!("marta transcript: {e}"),
+            }
+        }
+        Some("clear") => match fs::write(&path, "") {
+            Ok(()) => println!("transcript: cleared"),
+            Err(e) => eprintln!("marta transcript: {e}"),
+        },
+        Some(other) => eprintln!("marta transcript: unknown '{other}' (use: show|export|clear)"),
+    }
+}
+
 fn status() {
     let r = root();
     let requested = Mode::boot_mode(&r);
@@ -612,6 +745,14 @@ fn status() {
     println!("hardware tier: {:?}", Mode::detect_hardware());
     println!("journal: {} entries at {}", txl.list().len(), jp.display());
     println!("queue depth: {queue}");
+    println!(
+        "daemon: {}",
+        if ipc::daemon_online(&r) {
+            "online"
+        } else {
+            "offline (direct fallback)"
+        }
+    );
 }
 
 fn why_model() {
@@ -795,11 +936,60 @@ fn state_desc(s: &FileState) -> String {
     match s {
         FileState::Absent => "absent".into(),
         FileState::Dir => "directory".into(),
-        FileState::File { content } => {
+        FileState::File { content, mode } => {
             let preview = String::from_utf8_lossy(&content[..content.len().min(80)]);
-            format!("file {} bytes {:?}", content.len(), preview)
+            match mode {
+                Some(m) => format!("file {} bytes mode {:o} {:?}", content.len(), m, preview),
+                None => format!("file {} bytes {:?}", content.len(), preview),
+            }
         }
     }
+}
+
+fn preview(args: &[String]) -> bool {
+    let utterance = args.join(" ");
+    if utterance.trim().is_empty() {
+        eprintln!("usage: marta preview <utterance>");
+        return false;
+    }
+    let r = root();
+    let (mode, resolver) = effective_mode(&r);
+    if !resolver.model_available() {
+        eprintln!("marta preview: model unavailable (start ollama or run: marta model status)");
+        return false;
+    }
+    let jp = PersonJournals::default_path(&r);
+    let txl = TxLayer::new(&r, &jp).load();
+    let context = journal_context(&txl);
+    let p = match resolver.resolve_with_context(&utterance, &context) {
+        Some(p) => p,
+        None => {
+            println!("preview: could not resolve utterance");
+            return false;
+        }
+    };
+    if !mode.vocabulary().contains(&p.construct.as_str()) {
+        println!(
+            "preview: refused — '{}' is not legal in this mode",
+            p.construct
+        );
+        return false;
+    }
+    let tx = resolver.to_transaction(&p);
+    println!("preview (dry-run; nothing applied):");
+    println!("construct: {}", p.construct);
+    println!("intent: {}", p.intent);
+    if let Some(c) = &tx.cost {
+        println!("cost: {c}");
+    }
+    if tx.ops.is_empty() {
+        println!("ops: (none — no transaction would be applied)");
+        return false;
+    }
+    for op in &tx.ops {
+        println!("op: {op:?}");
+    }
+    true
 }
 
 fn explain() {

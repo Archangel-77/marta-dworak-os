@@ -12,9 +12,11 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
 pub mod gate;
+pub mod ipc;
 pub mod journal;
 pub mod mode;
 pub mod persist;
@@ -25,8 +27,12 @@ pub mod variance;
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum Op {
     Write { path: PathBuf, content: Vec<u8> },
+    Append { path: PathBuf, content: Vec<u8> },
     Remove { path: PathBuf },
     Mkdir { path: PathBuf },
+    Copy { from: PathBuf, to: PathBuf },
+    Rename { from: PathBuf, to: PathBuf },
+    Chmod { path: PathBuf, mode: u32 },
 }
 
 /// A transaction: intent becomes a signed, atomic, reversible diff.
@@ -64,7 +70,11 @@ pub struct Journal {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub enum FileState {
     Absent,
-    File { content: Vec<u8> },
+    File {
+        content: Vec<u8>,
+        #[serde(default)]
+        mode: Option<u32>,
+    },
     Dir,
 }
 
@@ -321,8 +331,11 @@ impl TxLayer {
     fn capture_state(full: &Path) -> Result<FileState, String> {
         match fs::metadata(full) {
             Ok(md) if md.is_dir() => Ok(FileState::Dir),
-            Ok(_) => match fs::read(full) {
-                Ok(content) => Ok(FileState::File { content }),
+            Ok(md) => match fs::read(full) {
+                Ok(content) => Ok(FileState::File {
+                    content,
+                    mode: Some(md.permissions().mode() & 0o7777),
+                }),
                 Err(e) => Err(format!("read failed: {e}")),
             },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(FileState::Absent),
@@ -338,13 +351,44 @@ impl TxLayer {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(e.to_string()),
             },
-            FileState::File { content } => {
+            FileState::File { content, mode } => {
                 if let Some(parent) = full.parent() {
                     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
                 }
-                fs::write(full, content).map_err(|e| e.to_string())
+                fs::write(full, content).map_err(|e| e.to_string())?;
+                if let Some(m) = mode {
+                    fs::set_permissions(full, fs::Permissions::from_mode(*m))
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok(())
             }
             FileState::Dir => fs::create_dir_all(full).map_err(|e| e.to_string()),
+        }
+    }
+
+    fn load_state(
+        root: &Path,
+        states: &mut BTreeMap<PathBuf, (PathBuf, FileState, FileState)>,
+        path: &Path,
+    ) -> Result<(), String> {
+        let (rel, full) = Self::resolve_path(root, path)?;
+        if let std::collections::btree_map::Entry::Vacant(e) = states.entry(rel) {
+            let pre = Self::capture_state(&full)?;
+            e.insert((full, pre.clone(), pre));
+        }
+        Ok(())
+    }
+
+    fn states_match(actual: &FileState, want: &FileState) -> bool {
+        match (actual, want) {
+            (
+                FileState::File { content: a, .. },
+                FileState::File {
+                    content: b,
+                    mode: None,
+                },
+            ) => a == b,
+            _ => actual == want,
         }
     }
 
@@ -439,80 +483,196 @@ impl TxLayer {
             return Outcome::Refused { reason: e };
         }
 
-        // Prepare safe paths and pre/post images before touching anything.
-        let mut prepared: Vec<(PathBuf, PathBuf, FileState, FileState)> = Vec::new();
-        for op in &tx.ops {
-            let path = match op {
-                Op::Write { path, .. } => path,
-                Op::Remove { path } => path,
-                Op::Mkdir { path } => path,
-            };
-            let (rel, full) = match Self::resolve_path(&self.root, path) {
-                Ok(v) => v,
-                Err(e) => {
-                    self.append_journal(
-                        &tx.digest,
-                        &tx.intent,
-                        Outcome::Refused { reason: e.clone() },
-                        &tx.provenance,
-                        vec![],
-                        vec![],
-                        vec![],
-                    );
-                    return Outcome::Refused { reason: e };
-                }
-            };
-            let pre = match Self::capture_state(&full) {
-                Ok(s) => s,
-                Err(e) => {
-                    self.append_journal(
-                        &tx.digest,
-                        &tx.intent,
-                        Outcome::Refused { reason: e.clone() },
-                        &tx.provenance,
-                        vec![],
-                        vec![],
-                        vec![],
-                    );
-                    return Outcome::Refused { reason: e };
-                }
-            };
-            let post = match op {
-                Op::Write { content, .. } => FileState::File {
-                    content: content.clone(),
-                },
-                Op::Remove { .. } => FileState::Absent,
-                Op::Mkdir { .. } => FileState::Dir,
-            };
-            prepared.push((rel, full, pre, post));
-        }
-
-        for (applied, (i, op)) in tx.ops.iter().enumerate().enumerate() {
-            let full = &prepared[i].1;
-            let result: Result<(), ()> = match op {
-                Op::Write { content, .. } => {
-                    if let Some(parent) = full.parent() {
-                        let _ = fs::create_dir_all(parent);
+        // Plan all touches first: capture original and evolving state per path
+        // so rename/copy/multi-op transactions remain atomic and reversible.
+        let mut states: BTreeMap<PathBuf, (PathBuf, FileState, FileState)> = BTreeMap::new();
+        let plan: Result<(), String> = (|| {
+            for op in &tx.ops {
+                match op {
+                    Op::Write { path, content } => {
+                        Self::load_state(&self.root, &mut states, path)?;
+                        let rel = Self::safe_relative(path)?;
+                        let entry = states.get_mut(&rel).ok_or("internal planning error")?;
+                        let mode = match &entry.2 {
+                            FileState::Dir => {
+                                return Err(format!(
+                                    "write target is a directory: {}",
+                                    rel.display()
+                                ))
+                            }
+                            FileState::File { mode, .. } => *mode,
+                            FileState::Absent => None,
+                        };
+                        entry.2 = FileState::File {
+                            content: content.clone(),
+                            mode,
+                        };
                     }
-                    fs::write(full, content).map_err(|_| ())
+                    Op::Append { path, content } => {
+                        Self::load_state(&self.root, &mut states, path)?;
+                        let rel = Self::safe_relative(path)?;
+                        let entry = states.get_mut(&rel).ok_or("internal planning error")?;
+                        let next = match &entry.2 {
+                            FileState::File { content: old, mode } => {
+                                let mut joined = old.clone();
+                                joined.extend_from_slice(content);
+                                FileState::File {
+                                    content: joined,
+                                    mode: *mode,
+                                }
+                            }
+                            FileState::Absent => FileState::File {
+                                content: content.clone(),
+                                mode: None,
+                            },
+                            FileState::Dir => {
+                                return Err(format!(
+                                    "append target is a directory: {}",
+                                    rel.display()
+                                ))
+                            }
+                        };
+                        entry.2 = next;
+                    }
+                    Op::Remove { path } => {
+                        Self::load_state(&self.root, &mut states, path)?;
+                        let rel = Self::safe_relative(path)?;
+                        let entry = states.get_mut(&rel).ok_or("internal planning error")?;
+                        match &entry.2 {
+                            FileState::File { .. } => entry.2 = FileState::Absent,
+                            FileState::Dir => {
+                                return Err(format!("remove refuses directory: {}", rel.display()))
+                            }
+                            FileState::Absent => {
+                                return Err(format!("remove target is absent: {}", rel.display()))
+                            }
+                        }
+                    }
+                    Op::Mkdir { path } => {
+                        Self::load_state(&self.root, &mut states, path)?;
+                        let rel = Self::safe_relative(path)?;
+                        let entry = states.get_mut(&rel).ok_or("internal planning error")?;
+                        match &entry.2 {
+                            FileState::File { .. } => {
+                                return Err(format!("mkdir target is a file: {}", rel.display()))
+                            }
+                            _ => entry.2 = FileState::Dir,
+                        }
+                    }
+                    Op::Copy { from, to } => {
+                        Self::load_state(&self.root, &mut states, from)?;
+                        Self::load_state(&self.root, &mut states, to)?;
+                        let from_rel = Self::safe_relative(from)?;
+                        let to_rel = Self::safe_relative(to)?;
+                        let src = match &states.get(&from_rel).ok_or("internal planning error")?.2 {
+                            FileState::File { content, mode } => (content.clone(), *mode),
+                            _ => {
+                                return Err(format!(
+                                    "copy source is not a file: {}",
+                                    from_rel.display()
+                                ))
+                            }
+                        };
+                        let dst = states.get_mut(&to_rel).ok_or("internal planning error")?;
+                        if matches!(dst.2, FileState::Dir) {
+                            return Err(format!(
+                                "copy target is a directory: {}",
+                                to_rel.display()
+                            ));
+                        }
+                        dst.2 = FileState::File {
+                            content: src.0,
+                            mode: src.1,
+                        };
+                    }
+                    Op::Rename { from, to } => {
+                        Self::load_state(&self.root, &mut states, from)?;
+                        Self::load_state(&self.root, &mut states, to)?;
+                        let from_rel = Self::safe_relative(from)?;
+                        let to_rel = Self::safe_relative(to)?;
+                        if from_rel == to_rel {
+                            continue;
+                        }
+                        let src = match &states.get(&from_rel).ok_or("internal planning error")?.2 {
+                            FileState::File { content, mode } => (content.clone(), *mode),
+                            _ => {
+                                return Err(format!(
+                                    "rename source is not a file: {}",
+                                    from_rel.display()
+                                ))
+                            }
+                        };
+                        let dst = states.get_mut(&to_rel).ok_or("internal planning error")?;
+                        if matches!(dst.2, FileState::Dir) {
+                            return Err(format!(
+                                "rename target is a directory: {}",
+                                to_rel.display()
+                            ));
+                        }
+                        dst.2 = FileState::File {
+                            content: src.0,
+                            mode: src.1,
+                        };
+                        let src_entry =
+                            states.get_mut(&from_rel).ok_or("internal planning error")?;
+                        src_entry.2 = FileState::Absent;
+                    }
+                    Op::Chmod { path, mode } => {
+                        Self::load_state(&self.root, &mut states, path)?;
+                        let rel = Self::safe_relative(path)?;
+                        let entry = states.get_mut(&rel).ok_or("internal planning error")?;
+                        match &entry.2 {
+                            FileState::File { content, .. } => {
+                                entry.2 = FileState::File {
+                                    content: content.clone(),
+                                    mode: Some(*mode & 0o7777),
+                                };
+                            }
+                            _ => {
+                                return Err(format!(
+                                    "chmod target is not a file: {}",
+                                    rel.display()
+                                ))
+                            }
+                        }
+                    }
                 }
-                Op::Remove { .. } => fs::remove_file(full).map_err(|_| ()),
-                Op::Mkdir { .. } => fs::create_dir_all(full).map_err(|_| ()),
-            };
-            if result.is_err() {
-                let reason = match op {
-                    Op::Write { .. } => "write failed",
-                    Op::Remove { .. } => "remove failed",
-                    Op::Mkdir { .. } => "mkdir failed",
+            }
+            Ok(())
+        })();
+        if let Err(e) = plan {
+            self.append_journal(
+                &tx.digest,
+                &tx.intent,
+                Outcome::Refused { reason: e.clone() },
+                &tx.provenance,
+                vec![],
+                vec![],
+                vec![],
+            );
+            return Outcome::Refused { reason: e };
+        }
+        let prepared: Vec<(PathBuf, PathBuf, FileState, FileState)> = states
+            .into_iter()
+            .map(|(rel, (full, pre, post))| (rel, full, pre, post))
+            .collect();
+
+        for (i, (_, full, _, post)) in prepared.iter().enumerate() {
+            if let Err(e) = Self::restore_state(full, post) {
+                let reason = format!("apply failed: {e}");
+                for (_, f, pre, _) in prepared.iter().take(i + 1) {
+                    let _ = Self::restore_state(f, pre);
                 }
-                .to_string();
-                self.rollback(
-                    &prepared,
-                    applied,
+                self.append_journal(
                     &tx.digest,
                     &tx.intent,
+                    Outcome::RolledBack {
+                        reason: reason.clone(),
+                    },
                     &tx.provenance,
-                    &reason,
+                    vec![],
+                    vec![],
+                    vec![],
                 );
                 return Outcome::RolledBack { reason };
             }
@@ -532,32 +692,6 @@ impl TxLayer {
         );
         Outcome::Applied
     }
-
-    fn rollback(
-        &mut self,
-        prepared: &[(PathBuf, PathBuf, FileState, FileState)],
-        applied: usize,
-        digest: &str,
-        intent: &str,
-        provenance: &str,
-        reason: &str,
-    ) {
-        for (_, full, pre, _) in prepared.iter().take((applied + 1).min(prepared.len())) {
-            let _ = Self::restore_state(full, pre);
-        }
-        self.append_journal(
-            digest,
-            intent,
-            Outcome::RolledBack {
-                reason: reason.to_string(),
-            },
-            provenance,
-            vec![],
-            vec![],
-            vec![],
-        );
-    }
-
     /// List the journal. The truth (I3).
     pub fn list(&self) -> &[JournalEntry] {
         &self.journal.entries
@@ -604,10 +738,18 @@ impl TxLayer {
                             }
                         }
                     }
-                    FileState::File { content } => ops.push(Op::Write {
-                        path: p.clone(),
-                        content: content.clone(),
-                    }),
+                    FileState::File { content, mode } => {
+                        ops.push(Op::Write {
+                            path: p.clone(),
+                            content: content.clone(),
+                        });
+                        if let Some(m) = mode {
+                            ops.push(Op::Chmod {
+                                path: p.clone(),
+                                mode: *m,
+                            });
+                        }
+                    }
                     FileState::Dir => ops.push(Op::Mkdir { path: p.clone() }),
                 }
             }
@@ -664,7 +806,7 @@ impl TxLayer {
         for (rel, want) in self.expected_states() {
             match Self::resolve_path(&self.root, &rel) {
                 Ok((_, full)) => match Self::capture_state(&full) {
-                    Ok(actual) if actual == want => {}
+                    Ok(actual) if Self::states_match(&actual, &want) => {}
                     Ok(_) => issues.push(format!("{}: journal disagrees with disk", rel.display())),
                     Err(e) => issues.push(format!("{}: {e}", rel.display())),
                 },
@@ -684,11 +826,19 @@ impl TxLayer {
                 Err(_) => continue,
             };
             let actual = Self::capture_state(&full).unwrap_or(FileState::Absent);
-            if actual == want {
+            if Self::states_match(&actual, &want) {
                 continue;
             }
             match want {
-                FileState::File { content } => ops.push(Op::Write { path: rel, content }),
+                FileState::File { content, mode } => {
+                    ops.push(Op::Write {
+                        path: rel.clone(),
+                        content,
+                    });
+                    if let Some(m) = mode {
+                        ops.push(Op::Chmod { path: rel, mode: m });
+                    }
+                }
                 FileState::Dir => ops.push(Op::Mkdir { path: rel }),
                 FileState::Absent => ops.push(Op::Remove { path: rel }),
             }
@@ -1039,5 +1189,80 @@ mod tests {
             "journal"
         );
         assert!(txl.journal_issues().is_empty());
+    }
+
+    #[test]
+    fn rename_copy_append_chmod_apply_and_revert() {
+        let root = tmp("ops");
+        fs::write(root.join("a.txt"), b"hi").unwrap();
+        let mut txl = TxLayer::new(&root, root.join("journal.json"));
+        let tx = Transaction::new(
+            "multi-op",
+            vec!["is_file:a.txt".into()],
+            vec![
+                Op::Rename {
+                    from: "a.txt".into(),
+                    to: "b.txt".into(),
+                },
+                Op::Append {
+                    path: "b.txt".into(),
+                    content: b"!".to_vec(),
+                },
+                Op::Copy {
+                    from: "b.txt".into(),
+                    to: "c.txt".into(),
+                },
+                Op::Chmod {
+                    path: "c.txt".into(),
+                    mode: 0o600,
+                },
+            ],
+            None,
+            "t",
+        );
+        assert_eq!(txl.apply(&tx), Outcome::Applied);
+        assert!(!root.join("a.txt").exists());
+        assert_eq!(fs::read_to_string(root.join("b.txt")).unwrap(), "hi!");
+        assert_eq!(fs::read_to_string(root.join("c.txt")).unwrap(), "hi!");
+        assert_eq!(
+            fs::metadata(root.join("c.txt"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        assert_eq!(txl.revert_last(), Outcome::Applied);
+        assert_eq!(fs::read_to_string(root.join("a.txt")).unwrap(), "hi");
+        assert!(!root.join("b.txt").exists());
+        assert!(!root.join("c.txt").exists());
+        assert!(txl.journal_issues().is_empty());
+    }
+
+    #[test]
+    fn new_ops_refuse_path_escape() {
+        let root = tmp("ops-escape");
+        let mut txl = TxLayer::new(&root, root.join("journal.json"));
+        for ops in [
+            vec![Op::Append {
+                path: "../escape".into(),
+                content: b"x".to_vec(),
+            }],
+            vec![Op::Copy {
+                from: "ok".into(),
+                to: "/abs".into(),
+            }],
+            vec![Op::Rename {
+                from: "../escape".into(),
+                to: "ok".into(),
+            }],
+            vec![Op::Chmod {
+                path: "../escape".into(),
+                mode: 0o777,
+            }],
+        ] {
+            let tx = Transaction::new("escape", vec![], ops, None, "t");
+            assert!(matches!(txl.apply(&tx), Outcome::Refused { .. }));
+        }
     }
 }

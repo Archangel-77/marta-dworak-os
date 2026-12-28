@@ -1,11 +1,11 @@
-//! marta-daemon — the persistent control plane.
+//! marta-daemon - the persistent control plane and local IPC server.
 //!
-//! Boots without the model and stays supervised (I2). Utterances wait in a
-//! queue while the model is unavailable and replay in order when it returns.
-//! Every resolution reads journal context back into the prompt; bind/assert
-//! persist and replay at boot; resolve is read-only.
+//! Boots without the model and stays supervised (I2). Utterances arrive on a
+//! Unix socket (or queue.jsonl when the model is away) and replay in order
+//! when it returns. All changes go through the transaction layer (I1/I3).
 
 use marta_dworak_tx::gate::Gate;
+use marta_dworak_tx::ipc::{socket_path, Request, Response};
 use marta_dworak_tx::journal::PersonJournals;
 use marta_dworak_tx::mode::Mode;
 use marta_dworak_tx::persist::Persist;
@@ -14,10 +14,12 @@ use marta_dworak_tx::variance::VarianceLog;
 use marta_dworak_tx::{Outcome, TxLayer};
 use std::env;
 use std::fs;
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct Control {
     root: PathBuf,
@@ -43,29 +45,53 @@ impl Control {
             .join("\n")
     }
 
-    /// Process one utterance. Returns false when the model is unavailable
-    /// (the caller keeps the intent queued for replay).
-    fn process(&mut self, utterance: &str) -> bool {
+    fn queue_utterance(&self, utterance: &str) {
+        let qp = self.root.join("queue.jsonl");
+        if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(qp) {
+            let _ = writeln!(f, "{}", utterance.trim());
+        }
+    }
+
+    fn cancel_queue(&self) -> usize {
+        let qp = self.root.join("queue.jsonl");
+        let n = fs::read_to_string(&qp)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .count();
+        let _ = fs::write(&qp, "");
+        n
+    }
+
+    /// Process one utterance. Returns (model_was_available, message).
+    fn process_msg(&mut self, utterance: &str) -> (bool, String) {
+        let mut out = String::new();
+        macro_rules! say {
+            ($($arg:tt)*) => {{
+                out.push_str(&format!($($arg)*));
+                out.push('\n');
+            }};
+        }
         let _guard = self.gate.enter();
         let (mode, resolver) = effective_mode(&self.root);
         if !resolver.model_available() {
-            return false;
+            return (false, out);
         }
         let context = self.journal_context();
         let p = match resolver.resolve_with_context(utterance, &context) {
             Some(p) => p,
             None => {
-                println!("I could not read that — no transaction");
-                return true;
+                say!("I could not read that - no transaction");
+                return (true, out);
             }
         };
         if !mode.vocabulary().contains(&p.construct.as_str()) {
-            println!("I refused: '{}' is not legal in this mode", p.construct);
-            return true;
+            say!("I refused: '{}' is not legal in this mode", p.construct);
+            return (true, out);
         }
         if let Some(c) = p.confidence {
             if c < 0.5 {
-                println!(
+                say!(
                     "One question: did you mean to {}? Taking the most probable reading.",
                     p.construct
                 );
@@ -74,26 +100,26 @@ impl Control {
         let varied = self.variance.record(utterance, &p.construct);
         self.variance.save(self.root.join("variance.json"));
         if varied {
-            println!("I resolved that differently this time");
+            say!("I resolved that differently this time");
         }
         match p.construct.as_str() {
             "resolve" => {
                 let query = p.path.clone().unwrap_or_else(|| utterance.to_string());
                 match find_match(&self.root, &query) {
-                    Some(path) => println!(
+                    Some(path) => say!(
                         "resolved: {}",
                         path.strip_prefix(&self.root).unwrap_or(&path).display()
                     ),
-                    None => println!("I found no match for that description"),
+                    None => say!("I found no match for that description"),
                 }
-                return true;
+                return (true, out);
             }
             "bind" => {
                 let name = match p.path.clone() {
                     Some(n) if !n.trim().is_empty() => n,
                     _ => {
-                        println!("I refused: bind needs a name");
-                        return true;
+                        say!("I refused: bind needs a name");
+                        return (true, out);
                     }
                 };
                 let value = p.content.clone().unwrap_or_default();
@@ -101,11 +127,11 @@ impl Control {
                 match self.txl.apply(&tx) {
                     Outcome::Applied => {
                         self.persist.save(self.root.join("persist.json"));
-                        println!("done — bound {name}");
+                        say!("done - bound {name}");
                     }
-                    other => println!("I refused: {other:?}"),
+                    other => say!("I refused: {other:?}"),
                 }
-                return true;
+                return (true, out);
             }
             "assert" => {
                 let rule = p
@@ -114,18 +140,18 @@ impl Control {
                     .or_else(|| p.path.clone())
                     .unwrap_or_default();
                 if rule.trim().is_empty() {
-                    println!("I refused: assert needs a rule");
-                    return true;
+                    say!("I refused: assert needs a rule");
+                    return (true, out);
                 }
                 let tx = self.persist.assert(rule.clone());
                 match self.txl.apply(&tx) {
                     Outcome::Applied => {
                         self.persist.save(self.root.join("persist.json"));
-                        println!("done — asserted {rule}");
+                        say!("done - asserted {rule}");
                     }
-                    other => println!("I refused: {other:?}"),
+                    other => say!("I refused: {other:?}"),
                 }
-                return true;
+                return (true, out);
             }
             _ => {}
         }
@@ -138,25 +164,122 @@ impl Control {
             format!("{} mode:{mode:?} varied:{varied}", raw.provenance),
         );
         if tx.ops.is_empty() {
-            println!("I have no operation for that — no transaction");
-            return true;
+            say!("I have no operation for that - no transaction");
+            return (true, out);
         }
         if mode.confirm_irreversible() && tx.cost.is_some() {
-            println!(
+            say!(
                 "confirmation required in reduced mode: {}",
                 tx.cost.clone().unwrap_or_default()
             );
-            return true;
+            return (true, out);
         }
         match self.txl.apply(&tx) {
-            Outcome::Applied => {
-                println!("done — the journal holds {} entries", self.txl.list().len())
-            }
-            Outcome::Refused { reason } => println!("I refused: {reason}"),
-            Outcome::RolledBack { reason } => println!("I rolled it back: {reason}"),
+            Outcome::Applied => say!("done - the journal holds {} entries", self.txl.list().len()),
+            Outcome::Refused { reason } => say!("I refused: {reason}"),
+            Outcome::RolledBack { reason } => say!("I rolled it back: {reason}"),
         }
-        true
+        (true, out)
     }
+
+    fn replay_queue(&mut self) {
+        let queue_path = self.root.join("queue.jsonl");
+        let queued: Vec<String> = fs::read_to_string(&queue_path)
+            .unwrap_or_default()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        if queued.is_empty() {
+            return;
+        }
+        let (_, resolver) = effective_mode(&self.root);
+        if !resolver.model_available() {
+            return;
+        }
+        let mut remaining = Vec::new();
+        for u in queued {
+            let (ok, msg) = self.process_msg(&u);
+            if !ok {
+                remaining.push(u);
+            } else if !msg.is_empty() {
+                print!("{msg}");
+            }
+        }
+        let tmp = queue_path.with_extension("tmp");
+        let data = if remaining.is_empty() {
+            String::new()
+        } else {
+            remaining.join("\n") + "\n"
+        };
+        if fs::write(&tmp, data).is_ok() {
+            let _ = fs::rename(&tmp, &queue_path);
+        }
+    }
+}
+
+fn handle_connection(mut stream: UnixStream, ctx: &mut Control) {
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+    let reader_stream = match stream.try_clone() {
+        Ok(s) => s,
+        Err(_) => return,
+    };
+    let mut reader = BufReader::new(reader_stream);
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() {
+        return;
+    }
+    let resp = match serde_json::from_str::<Request>(line.trim()) {
+        Ok(Request::Utterance { utterance }) => {
+            let trimmed = utterance.trim();
+            if trimmed.is_empty() {
+                Response {
+                    ok: false,
+                    queued: false,
+                    message: "empty utterance".into(),
+                }
+            } else {
+                let (ok, msg) = ctx.process_msg(trimmed);
+                if !ok {
+                    ctx.queue_utterance(trimmed);
+                    Response {
+                        ok: true,
+                        queued: true,
+                        message: "The model is away - I queued that for when it returns.".into(),
+                    }
+                } else {
+                    Response {
+                        ok: true,
+                        queued: false,
+                        message: msg.trim_end().to_string(),
+                    }
+                }
+            }
+        }
+        Ok(Request::Cancel) => {
+            let n = ctx.cancel_queue();
+            Response {
+                ok: true,
+                queued: false,
+                message: format!("cancelled {n} queued utterance(s)"),
+            }
+        }
+        Ok(Request::Ping) => Response {
+            ok: true,
+            queued: false,
+            message: "marta-daemon online".into(),
+        },
+        Err(e) => Response {
+            ok: false,
+            queued: false,
+            message: format!("bad request: {e}"),
+        },
+    };
+    let mut data = serde_json::to_string(&resp).unwrap_or_else(|_| "{}".into());
+    data.push('\n');
+    let _ = stream.write_all(data.as_bytes());
+    let _ = stream.flush();
 }
 
 fn main() {
@@ -182,13 +305,9 @@ fn main() {
     if let Some(w) = txl.journal_warning() {
         eprintln!("journal: {w}");
     }
-    if once.is_none() {
-        if let Outcome::Applied = txl.reconcile() {
-            // reconcile is a no-op when the journal and disk already agree
-        }
-    }
     let persist = Persist::load(root.join("persist.json"));
     if once.is_none() {
+        let _ = txl.reconcile();
         for tx in persist.replay() {
             let _ = txl.apply(&tx);
         }
@@ -203,38 +322,42 @@ fn main() {
     };
 
     if let Some(u) = once {
-        if !ctx.process(&u) {
-            println!("I could not read that — no transaction");
+        let (_, msg) = ctx.process_msg(&u);
+        if msg.is_empty() {
+            println!("I could not read that - no transaction");
+        } else {
+            print!("{msg}");
         }
         return;
     }
 
-    let queue_path = root.join("queue.jsonl");
+    let sock = socket_path(&root);
+    if let Some(parent) = sock.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::remove_file(&sock);
+    let listener = match UnixListener::bind(&sock) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("marta-daemon: cannot bind {}: {e}", sock.display());
+            std::process::exit(1);
+        }
+    };
+    let _ = listener.set_nonblocking(true);
+    println!("marta-daemon listening on {}", sock.display());
+    let mut last_replay = Instant::now() - Duration::from_secs(10);
     loop {
-        let queued: Vec<String> = fs::read_to_string(&queue_path)
-            .unwrap_or_default()
-            .lines()
-            .map(|l| l.trim().to_string())
-            .filter(|l| !l.is_empty())
-            .collect();
-        let (_, resolver) = effective_mode(&root);
-        if !queued.is_empty() && resolver.model_available() {
-            let mut remaining = Vec::new();
-            for u in queued {
-                if !ctx.process(&u) {
-                    remaining.push(u);
-                }
-            }
-            let tmp = queue_path.with_extension("tmp");
-            let data = if remaining.is_empty() {
-                String::new()
-            } else {
-                remaining.join("\n") + "\n"
-            };
-            if fs::write(&tmp, data).is_ok() {
-                let _ = fs::rename(&tmp, &queue_path);
+        loop {
+            match listener.accept() {
+                Ok((stream, _)) => handle_connection(stream, &mut ctx),
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                Err(_) => break,
             }
         }
-        thread::sleep(Duration::from_secs(2));
+        if last_replay.elapsed() >= Duration::from_secs(2) {
+            ctx.replay_queue();
+            last_replay = Instant::now();
+        }
+        thread::sleep(Duration::from_millis(200));
     }
 }

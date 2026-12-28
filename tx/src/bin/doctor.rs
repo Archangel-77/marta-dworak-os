@@ -105,6 +105,7 @@ fn main() -> ExitCode {
             "marta-daemon.service",
             "ollama.service",
             "marta-watchdog.timer",
+            "marta-health.service",
             "marta-console.service",
             "serial-getty@ttyS0.service",
         ] {

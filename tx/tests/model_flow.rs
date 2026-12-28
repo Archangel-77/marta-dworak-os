@@ -165,6 +165,52 @@ fn full_mode_falls_back_to_reduced_when_full_missing() {
 }
 
 #[test]
+fn cli_talks_to_daemon_over_socket() {
+    let base = base("ipc");
+    let root = base.join("root");
+    let bin = fake_ollama(&base);
+    fs::write(root.join("wizard.conf"), "mode=normal\n").unwrap();
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_daemon"))
+        .env("MARTA_ROOT", &root)
+        .env("PATH", path_with(&bin))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let sock = root.join("marta.sock");
+    let mut ready = false;
+    for _ in 0..40 {
+        if sock.exists() {
+            ready = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    assert!(ready, "daemon socket did not appear");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_marta"))
+        .env("MARTA_ROOT", &root)
+        .env("PATH", path_with(&bin))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(stdin, "write hello").unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success());
+    assert!(stdout.contains("done"), "IPC reply missing: {stdout}");
+    assert_eq!(fs::read_to_string(root.join("note.txt")).unwrap(), "hello");
+    assert!(root.join("session.log").exists(), "transcript not written");
+    let _ = daemon.kill();
+    let _ = daemon.wait();
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
 fn queued_intent_replays_when_model_returns() {
     let base = base("queue");
     let root = base.join("root");

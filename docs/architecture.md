@@ -4,9 +4,10 @@
  tty1 / ttyS0 / serial console
               │  natural language or direct marta commands
               ▼
-        marta CLI ──────────────┐
-              │                 │ queue.jsonl (when model absent)
-              ▼                 ▼
+        marta CLI ─── local Unix socket (newline JSON) ──► marta-daemon
+              │                                                │
+              │ (fallback if daemon offline)                  │ queue.jsonl backlog
+              ▼                                                ▼
         resolver (local model)   marta-daemon (control plane, persistent)
               │  JSON Proposal (intent only — I1)
               ▼

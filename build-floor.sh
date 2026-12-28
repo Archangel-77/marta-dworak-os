@@ -113,6 +113,28 @@ if [ -x "$REPO_DIR/tx/target/release/marta" ]; then
         if [ -f "$SMALL_ROOT/metadata/sha256-$d.json" ]; then cp -a "$SMALL_ROOT/metadata/sha256-$d.json" /mnt/floor/root/.ollama/models/metadata/; fi
       done
     fi
+    # Optional full-tier model (qwen2.5:7b-instruct-q4_K_M) bundling.
+    if [ "${MARTA_FULL_MODEL:-0}" = "1" ]; then
+      FULL_TAG="7b-instruct-q4_K_M"
+      FULL_ROOT=""
+      for mroot in "${MARTA_OLLAMA_MODELS:-}" /usr/share/ollama/.ollama/models /root/.ollama/models; do
+        if [ -n "$mroot" ] && [ -f "$mroot/manifests/registry.ollama.ai/library/qwen2.5/$FULL_TAG" ]; then
+          FULL_ROOT="$mroot"
+          break
+        fi
+      done
+      if [ -n "$FULL_ROOT" ]; then
+        mkdir -p /mnt/floor/root/.ollama/models/manifests/registry.ollama.ai/library/qwen2.5 /mnt/floor/root/.ollama/models/blobs /mnt/floor/root/.ollama/models/metadata
+        cp "$FULL_ROOT/manifests/registry.ollama.ai/library/qwen2.5/$FULL_TAG" /mnt/floor/root/.ollama/models/manifests/registry.ollama.ai/library/qwen2.5/$FULL_TAG
+        for d in $(grep -o 'sha256:[0-9a-f]*' "$FULL_ROOT/manifests/registry.ollama.ai/library/qwen2.5/$FULL_TAG" | cut -d: -f2 | sort -u); do
+          if [ -f "$FULL_ROOT/blobs/sha256-$d" ]; then cp -a "$FULL_ROOT/blobs/sha256-$d" /mnt/floor/root/.ollama/models/blobs/; fi
+          if [ -f "$FULL_ROOT/metadata/sha256-$d.json" ]; then cp -a "$FULL_ROOT/metadata/sha256-$d.json" /mnt/floor/root/.ollama/models/metadata/; fi
+        done
+        echo "Bundled full model qwen2.5:$FULL_TAG"
+      else
+        echo "WARN: MARTA_FULL_MODEL=1 but qwen2.5:$FULL_TAG not found on host; reduced model only"
+      fi
+    fi
     cat > /mnt/floor/etc/systemd/system/ollama.service <<'EOF'
 [Unit]
 Description=ollama local model server
@@ -166,6 +188,21 @@ WantedBy=timers.target
 EOF
     ln -sf /etc/systemd/system/marta-watchdog.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-watchdog.service
     ln -sf /etc/systemd/system/marta-watchdog.timer /mnt/floor/etc/systemd/system/timers.target.wants/marta-watchdog.timer
+    cat > /mnt/floor/etc/systemd/system/marta-health.service <<'EOF'
+[Unit]
+Description=marta boot health declaration (daemon online, journal reconciled)
+After=marta-daemon.service marta-watchdog.service
+Requires=marta-daemon.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/marta-watchdog --health /var/lib/marta /run/marta-healthy
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    ln -sf /etc/systemd/system/marta-health.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-health.service
   fi
   cat > /mnt/floor/etc/systemd/system/marta-daemon.service <<'EOF'
 [Unit]
@@ -174,6 +211,9 @@ After=local-fs.target
 Before=marta-watchdog.service
 
 [Service]
+Environment=HOME=/root
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=OLLAMA_HOST=127.0.0.1:11434
 ExecStart=/usr/local/bin/marta-daemon
 Restart=always
 RestartSec=2
@@ -200,6 +240,9 @@ Conflicts=getty@tty1.service
 
 [Service]
 Type=simple
+Environment=HOME=/root
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=OLLAMA_HOST=127.0.0.1:11434
 ExecStart=/usr/local/bin/marta-console
 StandardInput=tty
 StandardOutput=tty

@@ -24,6 +24,14 @@ CLI or image layout, and breaking changes are called out in release notes.
   `marta why-model`.
 - CI (fmt, clippy, tests, harness, shell checks), release assembly script and
   checksums, Secure Boot diagnostics, documentation and templates.
+- Local Unix-socket IPC between `marta` and `marta-daemon` with per-utterance
+  results, queue cancellation, offline fallback, and durable `queue.jsonl`.
+- Transaction operations: append, copy, rename/move, chmod (mode preserved in
+  pre/post images), multi-path atomic planning, plus `marta preview` dry-run.
+- Session transcript (`marta transcript show|export|clear`, optional
+  `MARTA_REDACT=1`), boot health declaration service + failure-injection QEMU
+  check, `MARTA_FULL_MODEL=1` bundling switch, benchmark/telemetry script, and
+  optional front-end/encryption boundary docs.
 
 ## [0.1.0] - 2026-12-28
 

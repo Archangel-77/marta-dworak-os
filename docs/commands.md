@@ -7,7 +7,9 @@ All commands honor `MARTA_ROOT` (default `/var/lib/marta`) and `MARTA_USER`
 | --- | --- |
 | `marta` | interactive language loop (`marta> ` prompt, Ctrl-D exits cleanly) |
 | `marta wizard` | first-run setup: name, model, mode tier |
-| `marta status` | person, requested/effective mode, model availability, hardware tier, journal size, queue depth |
+| `marta status` | person, requested/effective mode, model availability, hardware tier, journal size, queue depth, daemon online/offline |
+| `marta cancel` | clear queued utterances (asks daemon via IPC, or clears queue directly if offline) |
+| `marta transcript [show [n]\|export <file>\|clear]` | local session transcript under `<root>/session.log`; set `MARTA_REDACT=1` on export to mask emails/IPv4; disable writes with `MARTA_TRANSCRIPT=0` |
 | `marta mode` | show mode; `marta mode cautious\|normal\|bold` persists tier in `wizard.conf` |
 | `marta model status` | backend diagnostics: selected/requested model, fallback, Vulkan/CUDA runner, ICDs, GPU devices, model list |
 | `marta model list` | compact effective model plus `ollama list` |
@@ -20,6 +22,8 @@ All commands honor `MARTA_ROOT` (default `/var/lib/marta`) and `MARTA_USER`
 | `marta revert` | restore preimages of the last applied transaction |
 | `marta log [n]` / `marta history [n]` | journal tail |
 | `marta explain` | last transaction with pre/post diff preview |
+| `marta preview <utterance>` | resolve through the model and print planned ops without applying anything |
+| `marta transact` ops | model/resolver maps write, append, copy, rename/move, remove, mkdir, and chmod (mode from octal content/intent, `executable`, or `read-only`) |
 | `marta verify` | validate journal warning, sequence, digests, and disk agreement |
 | `marta export <file>` | export journal as JSON array |
 | `marta import <file>` | validate JSON array (increasing seq, 64-hex digests) and atomically install as JSONL |

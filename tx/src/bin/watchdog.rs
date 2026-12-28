@@ -9,11 +9,18 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let root = env::args()
-        .nth(1)
-        .map(PathBuf::from)
+    let args: Vec<String> = env::args().skip(1).collect();
+    let health = args.iter().any(|a| a == "--health");
+    let positional: Vec<&String> = args.iter().filter(|a| !a.starts_with("--")).collect();
+    let root = positional
+        .first()
+        .map(|s| PathBuf::from(s.as_str()))
         .or_else(|| env::var("MARTA_ROOT").ok().map(PathBuf::from))
         .unwrap_or_else(|| "/var/lib/marta".into());
+    let marker = positional
+        .get(1)
+        .map(|s| PathBuf::from(s.as_str()))
+        .unwrap_or_else(|| PathBuf::from("/run/marta-healthy"));
     let _ = std::fs::create_dir_all(&root);
 
     let pj = PersonJournals::new(&root);
@@ -54,6 +61,17 @@ fn main() -> ExitCode {
                 eprintln!("watchdog[{person}]: reconcile rolled back: {reason}");
                 code = ExitCode::FAILURE;
             }
+        }
+    }
+    if health {
+        let online = marta_dworak_tx::ipc::daemon_online(&root);
+        if code == ExitCode::SUCCESS && online {
+            let _ = std::fs::write(&marker, format!("healthy pid={}\n", std::process::id()));
+            println!("health: declared healthy ({})", marker.display());
+        } else {
+            let _ = std::fs::remove_file(&marker);
+            eprintln!("health: not declared (daemon_online={online})");
+            code = ExitCode::FAILURE;
         }
     }
     code

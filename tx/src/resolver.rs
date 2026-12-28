@@ -19,6 +19,8 @@ pub struct Proposal {
     pub intent: String,
     pub construct: String, // resolve | bind | assert | transact
     pub path: Option<String>,
+    #[serde(default)]
+    pub destination: Option<String>,
     pub content: Option<String>,
     pub cost: Option<String>,
     #[serde(default)]
@@ -29,7 +31,7 @@ pub struct Proposal {
 pub const VOCABULARY: [&str; 4] = ["resolve", "bind", "assert", "transact"];
 
 /// Structured-output schema used by ollama so small models still stay on-schema.
-pub const RESOLVER_SCHEMA: &str = r#"{"type":"object","properties":{"intent":{"type":"string"},"construct":{"type":"string","enum":["resolve","bind","assert","transact"]},"path":{"type":["string","null"]},"content":{"type":["string","null"]},"cost":{"type":["string","null"]},"confidence":{"type":"number"}},"required":["intent","construct","path","content","cost","confidence"]}"#;
+pub const RESOLVER_SCHEMA: &str = r#"{"type":"object","properties":{"intent":{"type":"string"},"construct":{"type":"string","enum":["resolve","bind","assert","transact"]},"path":{"type":["string","null"]},"destination":{"type":["string","null"]},"content":{"type":["string","null"]},"cost":{"type":["string","null"]},"confidence":{"type":"number"}},"required":["intent","construct","path","destination","content","cost","confidence"]}"#;
 
 /// Choose the effective mode/model: a Full request falls back to the bundled
 /// reduced model when the full 7b weights are not present locally.
@@ -133,16 +135,18 @@ impl Resolver {
         };
         let prompt = format!(
             "You are Marta Dworak, the OS. You are a strict JSON resolver. Reply with JSON only. \
-             Keys: intent, construct, path, content, cost, confidence. \
+             Keys: intent, construct, path, destination, content, cost, confidence. \
              construct is exactly one of resolve, bind, assert, transact. \
-             Use transact for write/create/change/remove/delete a file. \
+             Use transact for write/create/change/remove/delete/copy/rename/append/chmod a file. \
+             For rename/move/copy, path is source and destination is target. \
              Use bind only for persistent settings. Use assert for rules. \
              Use resolve for finding something by description. \
              Paths are relative and never start with /. \
-             Example 1: Utterance: write the word hello into note.txt -> {{\"intent\":\"write hello into note.txt\",\"construct\":\"transact\",\"path\":\"note.txt\",\"content\":\"hello\",\"cost\":null,\"confidence\":0.9}}\n\
-             Example 2: Utterance: bind disk to fast -> {{\"intent\":\"bind disk to fast\",\"construct\":\"bind\",\"path\":\"disk\",\"content\":\"fast\",\"cost\":null,\"confidence\":0.9}}\n\
-             Example 3: Utterance: assert backup succeeds -> {{\"intent\":\"assert backup succeeds\",\"construct\":\"assert\",\"path\":null,\"content\":\"backup succeeds\",\"cost\":null,\"confidence\":0.9}}\n\
-             Example 4: Utterance: find the log where nginx complained about the cert -> {{\"intent\":\"find nginx cert log\",\"construct\":\"resolve\",\"path\":\"nginx cert log\",\"content\":null,\"cost\":null,\"confidence\":0.9}}\n{rule}{history} Utterance: {utterance}"
+             Example 1: Utterance: write the word hello into note.txt -> {{\"intent\":\"write hello into note.txt\",\"construct\":\"transact\",\"path\":\"note.txt\",\"destination\":null,\"content\":\"hello\",\"cost\":null,\"confidence\":0.9}}\n\
+             Example 2: Utterance: bind disk to fast -> {{\"intent\":\"bind disk to fast\",\"construct\":\"bind\",\"path\":\"disk\",\"destination\":null,\"content\":\"fast\",\"cost\":null,\"confidence\":0.9}}\n\
+             Example 3: Utterance: assert backup succeeds -> {{\"intent\":\"assert backup succeeds\",\"construct\":\"assert\",\"path\":null,\"destination\":null,\"content\":\"backup succeeds\",\"cost\":null,\"confidence\":0.9}}\n\
+             Example 4: Utterance: find the log where nginx complained about the cert -> {{\"intent\":\"find nginx cert log\",\"construct\":\"resolve\",\"path\":\"nginx cert log\",\"destination\":null,\"content\":null,\"cost\":null,\"confidence\":0.9}}\n\
+             Example 5: Utterance: rename old.txt to new.txt -> {{\"intent\":\"rename old.txt to new.txt\",\"construct\":\"transact\",\"path\":\"old.txt\",\"destination\":\"new.txt\",\"content\":null,\"cost\":null,\"confidence\":0.9}}\n{rule}{history} Utterance: {utterance}"
         );
         let out = Command::new("ollama")
             .args(["run", "--format", RESOLVER_SCHEMA, &self.model, &prompt])
@@ -163,6 +167,9 @@ impl Resolver {
         if p.content.as_deref() == Some("null") {
             p.content = None;
         }
+        if p.destination.as_deref() == Some("null") {
+            p.destination = None;
+        }
         Some(p)
     }
 
@@ -173,7 +180,52 @@ impl Resolver {
             "transact" => match &p.path {
                 Some(path) => {
                     let lower = p.intent.to_lowercase();
-                    if let Some(content) = &p.content {
+                    if (lower.contains("rename") || lower.contains("move"))
+                        && p.destination.is_some()
+                    {
+                        vec![Op::Rename {
+                            from: path.clone().into(),
+                            to: p.destination.clone().unwrap_or_default().into(),
+                        }]
+                    } else if lower.contains("copy") && p.destination.is_some() {
+                        vec![Op::Copy {
+                            from: path.clone().into(),
+                            to: p.destination.clone().unwrap_or_default().into(),
+                        }]
+                    } else if lower.contains("append") {
+                        match &p.content {
+                            Some(content) => vec![Op::Append {
+                                path: path.clone().into(),
+                                content: content.as_bytes().to_vec(),
+                            }],
+                            None => vec![],
+                        }
+                    } else if lower.contains("chmod")
+                        || lower.contains("permission")
+                        || lower.contains("executable")
+                        || lower.contains("read-only")
+                    {
+                        let mode = p
+                            .content
+                            .as_deref()
+                            .and_then(|c| u32::from_str_radix(c.trim(), 8).ok())
+                            .or_else(|| {
+                                p.intent
+                                    .split_whitespace()
+                                    .find_map(|t| u32::from_str_radix(t, 8).ok())
+                            })
+                            .unwrap_or(if lower.contains("executable") {
+                                0o755
+                            } else if lower.contains("read-only") {
+                                0o444
+                            } else {
+                                0o644
+                            });
+                        vec![Op::Chmod {
+                            path: path.clone().into(),
+                            mode,
+                        }]
+                    } else if let Some(content) = &p.content {
                         vec![Op::Write {
                             path: path.clone().into(),
                             content: content.as_bytes().to_vec(),
@@ -329,6 +381,7 @@ mod tests {
             intent: "w".into(),
             construct: "transact".into(),
             path: Some("f.txt".into()),
+            destination: None,
             content: Some("x".into()),
             cost: None,
             confidence: None,
@@ -344,6 +397,7 @@ mod tests {
             intent: "remove old.txt".into(),
             construct: "transact".into(),
             path: Some("old.txt".into()),
+            destination: None,
             content: None,
             cost: Some("removes old.txt".into()),
             confidence: None,
@@ -358,6 +412,7 @@ mod tests {
             intent: "create directory archive".into(),
             construct: "transact".into(),
             path: Some("archive".into()),
+            destination: None,
             content: None,
             cost: None,
             confidence: None,
@@ -394,6 +449,7 @@ mod tests {
             intent: "maybe write".into(),
             construct: "transact".into(),
             path: Some("a.txt".into()),
+            destination: None,
             content: Some("x".into()),
             cost: None,
             confidence: Some(0.2),

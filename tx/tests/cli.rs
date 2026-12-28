@@ -36,6 +36,9 @@ fn help_lists_commands() {
         "import",
         "prune",
         "why-model",
+        "preview",
+        "cancel",
+        "transcript",
     ] {
         assert!(s.contains(c), "help missing {c}");
     }

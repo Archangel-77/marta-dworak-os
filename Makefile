@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 
-.PHONY: test harness check floor iso usb release clean
+.PHONY: test harness check floor iso usb release bench clean
 
 test:
 	cd tx && cargo test
@@ -22,6 +22,9 @@ usb:
 
 release:
 	./release.sh "$(VERSION)" --build
+
+bench:
+	./scripts/benchmark.sh
 
 clean:
 	rm -rf tx/target dist

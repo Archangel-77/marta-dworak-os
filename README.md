@@ -121,5 +121,8 @@ marta upgrade <image>         # switch floor image, keep previous
 - Building/releasing/offline: [docs/building.md](docs/building.md),
   [INSTALL.md](INSTALL.md); Secure Boot: [docs/SECURE_BOOT.md](docs/SECURE_BOOT.md).
 - Contributing/security: [CONTRIBUTING.md](CONTRIBUTING.md),
-  [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
+  [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md); encryption and
+  front-end boundaries: [docs/encryption.md](docs/encryption.md),
+  [docs/plugin-boundary.md](docs/plugin-boundary.md); local telemetry:
+  `scripts/benchmark.sh`.
 - License: [MIT](LICENSE).

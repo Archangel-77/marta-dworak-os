@@ -306,13 +306,13 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       on tty1 after multi-user, keeping ttyS0/passwordless recovery untouched.
       Must not break getty/serial login; test Ctrl-C/exit returns to login or
       restarts; verify in `check-os.sh` and HARDWARE_TEST.
-- [ ] **2.2 [P1] Unified `marta` conversation UX.**
+- [x] **2.2 [P1] Unified `marta` conversation UX.**
       Make the default `marta` command a clean interactive loop: prompt, clear
       `acted / refused / rolled back / queued / asking` states, short recent
       history, Ctrl-D exits cleanly. Current direct loop reads stdin; daemon
       also polls queue. Define one path (CLI -> daemon IPC or direct) and avoid
       duplicate processors.
-- [ ] **2.3 [P1] CLI ↔ daemon IPC.**
+- [x] **2.3 [P1] CLI ↔ daemon IPC.**
       Replace/augment queue file polling with a local Unix socket/FIFO request
       channel so `marta` receives per-utterance results, supports cancellation,
       and reports daemon availability. Keep `queue.jsonl` as durable backlog;
@@ -325,7 +325,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       Add an opt-in package/flag (not default) for local STT/TTS using on-box
       models; wake or push-to-talk; microphone permission handling; text mode
       remains canonical; never send audio off-box; document privacy.
-- [ ] **2.6 [P2] Language session transcript / logs.**
+- [x] **2.6 [P2] Language session transcript / logs.**
       Optional user-visible transcript in journal or `/var/log/marta/session`;
       allow export and redaction; no cloud telemetry.
 
@@ -342,7 +342,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       proprietary NVIDIA driver and optional CUDA runner
       (`MARTA_CUDA=cuda_v12`/`cuda_v13`). Test automatic CPU fallback when GPU
       driver fails.
-- [ ] **3.3 [P1] Full 7B model UX.**
+- [x] **3.3 [P1] Full 7B model UX.**
       Improve `marta model full`: progress, disk/RAM preflight (7B needs ~6+ GB
       usable RAM/VRAM), cancel/resume, offline import from USB path
       (`marta model import <file>`), checksum verify, clear error if no network.
@@ -387,7 +387,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       boot selection, and `marta upgrade` switch + automatic rollback when new
       slot fails health check within bounded window. Tests in QEMU with failed
       slot.
-- [ ] **5.2 [P1] Watchdog health declaration.**
+- [x] **5.2 [P1] Watchdog health declaration.**
       Define a boot health marker/service ordering (multi-user reached, daemon
       active, journal reconciled); watchdog timer reverts to last known-good if
       health not declared. Add failure-injection QEMU test.
@@ -421,7 +421,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
 - [ ] **6.4 [P2] ARM64/RISC-V build validation.**
       Fix/verify `build-floor-machine.sh` arch package/QEMU naming and test
       under QEMU ARM64/RISC-V (reduced vocabulary/model); document it.
-- [ ] **6.5 [P2] Optional front-end plugin boundary.**
+- [x] **6.5 [P2] Optional front-end plugin boundary.**
       Keep core language-only; if a GUI/voice/web front-end is ever added, put
       it behind an optional local client protocol and ensure I1/I2/I3 remain
       true without it.
@@ -439,3 +439,10 @@ power-off. Remaining open items require physical hardware (1.1, 3.2), IPC/UX uni
 (2.2-2.3), extended transaction ops (4.3), slot/health/encryption/multi-user (5.1-5.4),
 model sandbox/fuzzing (5.5-5.6), voice/transcript (2.5-2.6), or other-architecture/QEMU
 and front-end/telemetry work (6.4-6.6).
+
+### Second pass status (2026-12-28)
+
+Completed: 2.2, 2.3, 2.6, 3.3, 5.2, 6.5. Verified 41 cargo tests (
+33 unit + 4 CLI + 4 model-flow), clippy clean, check-os 17/17 including 
+marta-health and tamper/reconcile failure injection. Remaining open: physical hardware/GPU (1.1, 3.2), voice (2.5), recursive delete in 4.3, A/B/multi-user/encryption
+(5.1, 5.3, 5.4), full sandbox/audit/fuzz (5.5, 5.6), ARM64/RISC-V (6.4), CI regression tracking in 6.6.

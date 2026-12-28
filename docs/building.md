@@ -35,7 +35,10 @@ Rust is expected at `/root/.cargo/bin`; `build-floor.sh` runs `cargo build
    and point `debootstrap`/apt at it (`file://` mirror or `MARTA_OLLAMA_MODELS`
    containing the reduced model store).
 3. Build floor/ISO/USB offline. The reduced model is copied from
-   `/usr/share/ollama/.ollama/models` (or `$MARTA_OLLAMA_MODELS`).
+   `/usr/share/ollama/.ollama/models` (or `$MARTA_OLLAMA_MODELS`). Set
+   `MARTA_FULL_MODEL=1` while running `build-floor.sh` to bundle the 7B tag
+   (`library/qwen2.5/7b-instruct-q4_K_M`) when it exists on the host; otherwise
+   the image ships the reduced model only and falls back automatically.
 4. For the optional full model on an offline target: copy the GGUF to USB and
    run `MARTA_MODEL_SHA256=<hex> marta model import /path/model.gguf`.
 
