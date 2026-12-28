@@ -73,9 +73,10 @@ checks:
 - the e1000 NIC receives the QEMU user-net lease `10.0.2.15/24`
 - the default route is via `10.0.2.2`
 
-QEMU user networking does not require host inbound access. After the final
-image rebuild, run `./check-os.sh` to complete the post-rebuild validation
-tracked as item N5 in `todo.md`.
+QEMU user networking does not require host inbound access. Post-rebuild validation
+completed: `./check-os.sh` passed **48 checks, 0 failures** across BIOS and
+UEFI, including NetworkManager/resolved services, `NM_STATE=connected`, DHCP
+`10.0.2.15/24`, and default route via `10.0.2.2`.
 
 ## Security notes
 

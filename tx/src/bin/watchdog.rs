@@ -71,7 +71,16 @@ fn main() -> ExitCode {
         println!("upgrade: {msg}");
     }
     if health {
-        let online = marta_dworak_tx::ipc::daemon_online(&root);
+        // marta-daemon is Type=simple: it is "started" just before binding
+        // /run/marta.sock, so give it a short bounded window to come online.
+        let mut online = false;
+        for _ in 0..50 {
+            if marta_dworak_tx::ipc::daemon_online(&root) {
+                online = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
         if code == ExitCode::SUCCESS && online {
             if let Some(msg) =
                 marta_dworak_tx::slots::confirm_health(&root, &marta_dworak_tx::slots::boot_id())

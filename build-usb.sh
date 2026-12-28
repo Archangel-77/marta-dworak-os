@@ -6,7 +6,7 @@ set -euo pipefail
 
 ISO=${1:-/opt/marta/marta.iso}
 OUT=${2:-/opt/marta/marta-usb.img}
-WORK=/tmp/marta-usb
+WORK=/var/tmp/marta-usb
 MNT=/mnt/marta-usb
 LOOP=""
 MOUNTED=""

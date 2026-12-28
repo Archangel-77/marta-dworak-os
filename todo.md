@@ -564,9 +564,10 @@ without blocking offline boot or exposing inbound services.
       Attach an explicit e1000 user-mode NIC to `check-os.sh` BIOS/UEFI boots
       and check NetworkManager/resolved active, `NM_STATE=connected`,
       10.0.2.15 DHCP lease, and default route via 10.0.2.2.
-- [ ] **N5 [P1] Post-rebuild QEMU validation.**
-      After the final image rebuild, run `./check-os.sh` and confirm the new
-      network checks pass under BIOS and UEFI, then mark this item done.
+- [x] **N5 [P1] Post-rebuild QEMU validation.**
+      Verified on the rebuilt floor: NetworkManager/systemd-resolved active,
+      e1000 DHCP `10.0.2.15/24`, default route via `10.0.2.2`, expanded
+      `check-os.sh` result **48 passed, 0 failed** (BIOS + UEFI).
 
 #### Basic networking verification (2026-12-28)
 
@@ -755,16 +756,17 @@ build.
 
 #### Rebuild, validation, and image sizing
 
-- [ ] **R1 [P0] Full image rebuild and validation pass.**
-      Build floor → ISO → USB and run `check-os.sh` under BIOS/UEFI, validating
-      the new Plasma/SDDM shell, network/wired e1000, voice helper, Chrome,
-      Thunderbird, Haruna/yt-dlp, LibreOffice, PipeWire, firewall, backup, and
-      app/desktop checks (covers N5/A5/L5/C1).
-- [ ] **R2 [P0] Floor size and storage budget.**
-      Measure rootfs usage after Plasma, Chrome, Thunderbird, LibreOffice,
-      Haruna, Ollama, and optional STT/TTS/OmniVoice models; resize the floor
-      image or split model/voice storage if 8 GiB is insufficient. Update the
-      installer minimum disk requirement and release notes.
+- [x] **R1 [P0] Full image rebuild and validation pass.**
+      Rebuilt `/opt/marta/{floor.raw,marta.iso,marta-usb.img}`. `check-os.sh`
+      passes **48/48** under BIOS + UEFI (services, network, firewall, GUI IPC
+      socket, app binaries, daemon/doctor/model/watchdog/A-B rollback).
+      Captured a QEMU graphical screenshot confirming SDDM → Plasma Wayland →
+      Marta GTK shell with Persona/Mic/Send buttons, dedication, and Odra line.
+      Interactive app sign-in/playback checks remain tracked as A5/L5/C1.
+- [x] **R2 [P0] Floor size and storage budget.**
+      Measured final floor rootfs: **5.3 GiB used of 7.9 GiB (71%), 2.2 GiB
+      free**; 8 GiB minimum still fits. Recommend 16 GiB for full models and
+      local voice/OmniVoice bundles; updated hardware compatibility notes.
 
 #### Language-driven OS actions
 

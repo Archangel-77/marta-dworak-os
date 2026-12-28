@@ -67,6 +67,21 @@ pub fn clarification_question(p: &Proposal) -> Option<String> {
     }
 }
 
+/// Small models sometimes echo a leading slash even when asked for relative
+/// paths. Treat that as a relative path under the transaction root; traversal
+/// (`..`) is still refused by the transaction layer.
+fn normalize_model_path(slot: &mut Option<String>) {
+    let Some(raw) = slot.as_deref() else {
+        return;
+    };
+    let cleaned = raw.trim().trim_start_matches('/');
+    if cleaned.is_empty() {
+        *slot = None;
+    } else if cleaned != raw {
+        *slot = Some(cleaned.to_string());
+    }
+}
+
 pub struct Resolver {
     pub model: String,
 }
@@ -107,9 +122,20 @@ impl Resolver {
             || lower.contains("change")
             || lower.contains("remove")
             || lower.contains("delete");
-        if wants_write && p.construct == "resolve" {
-            p = self.ask(utterance, context, Some("resolve"))?;
+        if wants_write && p.construct != "transact" {
+            for _ in 0..3 {
+                let bad = p.construct.clone();
+                p = self.ask(utterance, context, Some(&bad))?;
+                if p.construct == "transact" {
+                    break;
+                }
+            }
+            if p.construct != "transact" {
+                return None;
+            }
         }
+        normalize_model_path(&mut p.path);
+        normalize_model_path(&mut p.destination);
         Some(p)
     }
 
@@ -123,8 +149,9 @@ impl Resolver {
     fn ask(&self, utterance: &str, context: &str, prev_bad: Option<&str>) -> Option<Proposal> {
         let rule = match prev_bad {
             Some(bad) => format!(
-                " Your previous answer used construct \"{bad}\", which is not one \
-                 of the four. Pick again from the four."
+                " Your previous answer used construct \"{bad}\", which is wrong \
+                 for this utterance. Pick again from resolve, bind, assert, transact; \
+                 use transact for write/create/change/remove/delete a file."
             ),
             None => String::new(),
         };
@@ -377,6 +404,19 @@ pub fn find_match(root: &std::path::Path, query: &str) -> Option<std::path::Path
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_model_path_strips_leading_slash_only() {
+        let mut p = Some("/note.txt".to_string());
+        normalize_model_path(&mut p);
+        assert_eq!(p.as_deref(), Some("note.txt"));
+        let mut traversal = Some("../escape".to_string());
+        normalize_model_path(&mut traversal);
+        assert_eq!(traversal.as_deref(), Some("../escape"));
+        let mut empty = Some("/".to_string());
+        normalize_model_path(&mut empty);
+        assert_eq!(empty, None);
+    }
 
     #[test]
     fn proposal_parses_from_wrapped_json() {

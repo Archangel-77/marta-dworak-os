@@ -390,7 +390,8 @@ if [ "$VOICE_MODE" = "1" ]; then
   done
   chmod 644 /mnt/floor/etc/marta/voice.conf
 fi
-if [ ! -x "$REPO_DIR/tx/target/release/marta" ] && command -v cargo >/dev/null 2>&1; then
+if command -v cargo >/dev/null 2>&1; then
+  # Always rebuild so image includes the current CLI/daemon/doctor/watchdog.
   (cd "$REPO_DIR/tx" && cargo build --release >/dev/null 2>&1) || true
 fi
 if [ -x "$REPO_DIR/tx/target/release/marta" ]; then

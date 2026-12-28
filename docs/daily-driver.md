@@ -153,7 +153,11 @@ restic encrypts snapshots with the configured password.
 ## Verification status
 
 Source wiring is complete in `build-floor.sh`, `marta firewall status`,
-`scripts/marta-backup`, `scripts/marta-help`, and docs. Post-rebuild validation
-is tracked as **C1/C2** in [todo.md](../todo.md): audio/mic, PowerDevil,
-Bluetooth, printing, KDE apps/portals, removable media, firewall, updates,
-backup/restore, Polish locale, accessibility, and then physical hardware gate.
+`scripts/marta-backup`, `scripts/marta-help`, and docs. After rebuilding,
+`check-os.sh` passes **48/48** checks including nftables/CUPS/UPower/fwupd
+services, loaded `marta_filter` ruleset, `marta-backup`, offline help, GUI
+process, and installed app binaries (Thunderbird, Chrome, Haruna, LibreOffice,
+Dolphin, Konsole, Kate, Okular, Gwenview, Spectacle, Ark, KCalc, KeePassXC,
+Orca). Physical/interactive validation (audio/mic, Bluetooth, printing,
+suspend, app sign-in/playback, Polish UI) remains tracked as **A5/L5/C1/C2**
+in [todo.md](../todo.md).

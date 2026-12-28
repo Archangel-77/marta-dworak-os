@@ -11,6 +11,8 @@ from reports in [docs/hardware-reports](hardware-reports/).
 - **RAM:** 2 GiB minimum for reduced CPU mode; 8 GiB recommended for full 7B
   model (6+ GiB usable; memory limits in `ollama.service`).
 - **Disk:** internal target disk at least 8 GiB (installer refuses smaller).
+  The rebuilt full floor uses about 5.3 GiB of 7.9 GiB (71%); 16 GiB is
+  recommended when adding full 7B models or local STT/TTS/OmniVoice models.
 - **Boot media:** USB stick or DVD/ISO; USB image needs a device at least as
   large as `marta-usb.img`.
 

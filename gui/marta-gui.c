@@ -509,7 +509,7 @@ static void show_persona(GtkWidget *widget, gpointer data) {
 
     GtkWidget *close = gtk_button_new_with_label("Close");
     gtk_widget_set_halign(close, GTK_ALIGN_END);
-    gtk_widget_add_css_class(close, "send");
+    gtk_widget_add_css_class(close, "marta-send");
     g_signal_connect(close, "clicked", G_CALLBACK(close_persona), dialog);
     gtk_box_append(GTK_BOX(box), close);
 
@@ -576,7 +576,7 @@ static void activate(GtkApplication *app, gpointer user_data) {
     g_signal_connect(persona_button, "clicked", G_CALLBACK(show_persona), app);
     gtk_box_append(GTK_BOX(row), persona_button);
     send_button = gtk_button_new_with_label("Send");
-    gtk_widget_add_css_class(send_button, "send");
+    gtk_widget_add_css_class(send_button, "marta-send");
     g_signal_connect(send_button, "clicked", G_CALLBACK(send_utterance), NULL);
     gtk_box_append(GTK_BOX(row), send_button);
     gtk_box_append(GTK_BOX(root), row);
@@ -595,16 +595,16 @@ static void activate(GtkApplication *app, gpointer user_data) {
         "textview, text { background-color: transparent; color: #f4dfe2; }"
         ".entry { background-color: #120b0c; color: #ffffff; border: 1px solid #7d1620; border-radius: 10px; padding: 10px; font-size: 15px; }"
         ".entry:focus { border-color: #e22838; }"
-        ".send { background-color: #931522; color: #ffffff; border: none; border-radius: 10px; padding: 10px 20px; font-weight: 700; }"
-        ".send:hover { background-color: #c21a2b; }"
-        ".send:disabled { background-color: #3d0c12; color: #a98b8f; }"
+        ".marta-send { background-color: #931522; background-image: none; color: #ffffff; border: 1px solid #931522; border-radius: 10px; padding: 10px 20px; font-weight: 700; }"
+        ".marta-send:hover { background-color: #c21a2b; background-image: none; }"
+        ".marta-send:disabled { background-color: #3d0c12; background-image: none; color: #a98b8f; }"
         ".odra { font-size: 12px; letter-spacing: 1px; color: #9fb6c9; }"
-        ".mic { background-color: #10202a; color: #9fb6c9; border: 1px solid #2b4a5e; border-radius: 10px; padding: 10px 16px; font-weight: 700; }"
-        ".mic:hover { background-color: #163244; }"
-        ".mic.recording { background-color: #931522; color: #ffffff; border-color: #e22838; }"
-        ".mic:disabled { background-color: #0b141a; color: #5f7888; }"
-        ".persona { background-color: #120b0c; color: #9fb6c9; border: 1px solid #2b3d4a; border-radius: 10px; padding: 10px 16px; }"
-        ".persona:hover { background-color: #182530; }"
+        ".mic { background-color: #10202a; background-image: none; color: #9fb6c9; border: 1px solid #2b4a5e; border-radius: 10px; padding: 10px 16px; font-weight: 700; }"
+        ".mic:hover { background-color: #163244; background-image: none; }"
+        ".mic.recording { background-color: #931522; background-image: none; color: #ffffff; border-color: #e22838; }"
+        ".mic:disabled { background-color: #0b141a; background-image: none; color: #5f7888; }"
+        ".persona { background-color: #120b0c; background-image: none; color: #9fb6c9; border: 1px solid #2b3d4a; border-radius: 10px; padding: 10px 16px; }"
+        ".persona:hover { background-color: #182530; background-image: none; }"
         ".persona-dialog { background-color: #050505; }"
         ".persona-title { font-size: 22px; font-weight: 700; letter-spacing: 3px; color: #d21f2f; }"
         ".persona-text { background-color: transparent; color: #f4dfe2; font-size: 14px; }"

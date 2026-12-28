@@ -33,9 +33,10 @@ qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/bios.qcow2"
 (
   nap 12; printf 'root\n'; nap 3
   printf 'echo ===CHECK===\n'; nap 1
-  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer marta-health.service serial-getty@ttyS0.service sddm.service NetworkManager.service systemd-resolved.service; do echo SVC:$s=$(systemctl is-active $s); done; if systemctl is-active --quiet sddm.service || systemctl is-active --quiet marta-gui.service || systemctl is-active --quiet marta-console.service; then echo SVC:marta-ui.service=active; else echo SVC:marta-ui.service=inactive; fi\n'; nap 3
+  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer marta-health.service serial-getty@ttyS0.service sddm.service NetworkManager.service systemd-resolved.service nftables.service cups.service upower.service fwupd.service; do echo SVC:$s=$(systemctl is-active $s); done; if systemctl is-active --quiet sddm.service || systemctl is-active --quiet marta-gui.service || systemctl is-active --quiet marta-console.service; then echo SVC:marta-ui.service=active; else echo SVC:marta-ui.service=inactive; fi\n'; nap 3
   nap 5
-  printf 'echo NM_STATE=$(nmcli -t -f STATE general 2>/dev/null); ip -4 -o addr show scope global; ip route\n'; nap 2
+  printf 'echo NM_STATE=$(nmcli -t -f STATE general 2>/dev/null); ip -4 -c=never -o addr show scope global; ip -c=never route\n'; nap 2
+  printf 'echo SOCK=$(stat -c "%%a %%G" /run/marta.sock); echo FW=$(nft list ruleset 2>/dev/null | grep -c marta_filter); test -x /usr/local/bin/marta-backup && echo BACKUP=ok || echo BACKUP=missing; test -f /usr/share/marta/help/index.html && echo HELP=ok || echo HELP=missing; pgrep -u marta -x marta-gui >/dev/null && echo GUI=running || echo GUI=missing; for b in thunderbird google-chrome haruna libreoffice dolphin konsole kate okular gwenview spectacle ark kcalc keepassxc orca; do command -v $b >/dev/null && echo APP:$b=ok || echo APP:$b=missing; done\n'; nap 3
   printf 'marta mode cautious\n'; nap 1
   printf 'marta mode\n'; nap 1
   printf 'marta-doctor\n'; nap 4
@@ -62,6 +63,18 @@ check "$WORK/bios.log" "SVC:systemd-resolved.service=active" "service: systemd-r
 check "$WORK/bios.log" "NM_STATE=connected" "network: NetworkManager connected"
 check "$WORK/bios.log" "10.0.2.15/24" "network: QEMU e1000 got DHCP lease"
 check "$WORK/bios.log" "default via 10.0.2.2" "network: default route via QEMU gateway"
+check "$WORK/bios.log" "SVC:nftables.service=active" "service: nftables firewall active"
+check "$WORK/bios.log" "SVC:cups.service=active" "service: CUPS printing active"
+check "$WORK/bios.log" "SVC:upower.service=active" "service: UPower active"
+check "$WORK/bios.log" "SVC:fwupd.service=active" "service: fwupd active"
+check "$WORK/bios.log" "SOCK=660 marta-ipc" "GUI IPC socket is 0660 marta-ipc"
+check "$WORK/bios.log" "FW=1" "firewall: marta_filter ruleset loaded"
+check "$WORK/bios.log" "BACKUP=ok" "backup: marta-backup installed"
+check "$WORK/bios.log" "HELP=ok" "help: offline Marta Help installed"
+check "$WORK/bios.log" "GUI=running" "GUI: Marta GTK shell running as marta"
+for app in thunderbird google-chrome haruna libreoffice dolphin konsole kate okular gwenview spectacle ark kcalc keepassxc orca; do
+  check "$WORK/bios.log" "APP:$app=ok" "app: $app installed"
+done
 check "$WORK/bios.log" "mode: cautious" "mode: cautious persists across calls"
 check "$WORK/bios.log" "reduced mode" "mode: reduced vocabulary announced"
 check "$WORK/bios.log" "== result:" "marta-doctor produced report"

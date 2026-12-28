@@ -6,6 +6,18 @@ CLI or image layout, and breaking changes are called out in release notes.
 
 ## [Unreleased]
 
+### Verified
+
+- Rebuilt floor/ISO/USB with the full Plasma + apps + daily-driver stack;
+  `check-os.sh` passes **48/48** checks under BIOS and UEFI. Final floor uses
+  5.3 GiB of 7.9 GiB (71%); graphical QEMU screenshot confirms the black/red
+  Marta GTK shell with dedication, Odra line, Persona, Mic, and Send controls.
+- Build fixes found during validation: always rebuild release binaries,
+  bootstrap daemon-socket race in `marta-watchdog --health`, disable ANSI
+  colors in network checks, normalize leading-slash/construct drift from the
+  small resolver model, fix GTK button `background-image` styling, and move
+  USB staging off `/tmp` tmpfs.
+
 ### Changed
 - Dedicated the OS with the message "Thank you for showing me how to walk
   again, on the path to the mountain..." in README, PERSONA, login issue/MOTD,
