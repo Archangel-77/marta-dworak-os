@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,7 +120,9 @@ impl Mode {
             .map(|l| l.to_string())
             .collect();
         lines.push(format!("mode={tier}"));
-        fs::write(&path, lines.join("\n") + "\n").map_err(|e| e.to_string())
+        fs::write(&path, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        Ok(())
     }
 }
 

@@ -230,6 +230,15 @@ impl Resolver {
                             path: path.clone().into(),
                             content: content.as_bytes().to_vec(),
                         }]
+                    } else if (lower.contains("remove") || lower.contains("delete"))
+                        && (lower.contains("recursive")
+                            || lower.contains("directory")
+                            || lower.contains("folder")
+                            || lower.contains("tree"))
+                    {
+                        vec![Op::RemoveTree {
+                            path: path.clone().into(),
+                        }]
                     } else if lower.contains("remove") || lower.contains("delete") {
                         vec![Op::Remove {
                             path: path.clone().into(),
@@ -253,7 +262,12 @@ impl Resolver {
         if let Some(c) = p.confidence {
             provenance.push_str(&format!(" conf:{c:.2}"));
         }
-        Transaction::new(p.intent.clone(), vec![], ops, p.cost.clone(), provenance)
+        let cost = p.cost.clone().or_else(|| {
+            ops.iter()
+                .any(|o| matches!(o, Op::RemoveTree { .. }))
+                .then(|| "recursively removes a directory tree".to_string())
+        });
+        Transaction::new(p.intent.clone(), vec![], ops, cost, provenance)
     }
 }
 

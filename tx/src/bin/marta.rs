@@ -362,7 +362,10 @@ fn wizard() {
     );
     let r = root();
     let _ = fs::create_dir_all(&r);
-    let _ = fs::write(r.join("wizard.conf"), cfg);
+    let cfg_path = r.join("wizard.conf");
+    let _ = fs::write(&cfg_path, cfg);
+    use std::os::unix::fs::PermissionsExt;
+    let _ = fs::set_permissions(&cfg_path, fs::Permissions::from_mode(0o600));
     println!("Wizard done. Welcome, {}.", name.trim());
 }
 
@@ -622,13 +625,15 @@ fn append_session(root: &Path, utterance: &str, reply: &str) {
         return;
     }
     let path = root.join("session.log");
-    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(path) {
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(
             f,
             "user: {}\nmarta: {}\n---",
             utterance.trim(),
             reply.trim()
         );
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
     }
 }
 
@@ -943,6 +948,7 @@ fn state_desc(s: &FileState) -> String {
                 None => format!("file {} bytes {:?}", content.len(), preview),
             }
         }
+        FileState::Tree { entries } => format!("directory tree ({} entries)", entries.len()),
     }
 }
 

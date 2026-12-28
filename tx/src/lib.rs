@@ -33,6 +33,7 @@ pub enum Op {
     Copy { from: PathBuf, to: PathBuf },
     Rename { from: PathBuf, to: PathBuf },
     Chmod { path: PathBuf, mode: u32 },
+    RemoveTree { path: PathBuf },
 }
 
 /// A transaction: intent becomes a signed, atomic, reversible diff.
@@ -76,6 +77,9 @@ pub enum FileState {
         mode: Option<u32>,
     },
     Dir,
+    Tree {
+        entries: Vec<(String, FileState)>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -229,6 +233,7 @@ impl TxLayer {
         }
         let tmp = self.journal_path.with_extension("tmp");
         if fs::write(&tmp, data).is_ok() {
+            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
             if let Ok(f) = OpenOptions::new().write(true).open(&tmp) {
                 let _ = f.sync_all();
             }
@@ -281,6 +286,7 @@ impl TxLayer {
             Ok(mut f) => {
                 let _ = writeln!(f, "{line}");
                 let _ = f.sync_all();
+                let _ = fs::set_permissions(&self.journal_path, fs::Permissions::from_mode(0o600));
             }
             Err(e) => {
                 self.journal_warning = Some(format!("journal append failed: {e}"));
@@ -343,10 +349,56 @@ impl TxLayer {
         }
     }
 
+    fn capture_tree(full: &Path) -> Result<FileState, String> {
+        let md = fs::symlink_metadata(full).map_err(|e| e.to_string())?;
+        if md.file_type().is_symlink() {
+            return Err("symlink refused in tree capture".into());
+        }
+        if !md.is_dir() {
+            return Self::capture_state(full);
+        }
+        fn walk(dir: &Path, base: &Path, out: &mut Vec<(String, FileState)>) -> Result<(), String> {
+            let mut children: Vec<_> = fs::read_dir(dir)
+                .map_err(|e| e.to_string())?
+                .flatten()
+                .collect();
+            children.sort_by_key(|e| e.file_name());
+            for e in children {
+                let path = e.path();
+                let md = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+                if md.file_type().is_symlink() {
+                    return Err(format!("symlink refused: {}", path.display()));
+                }
+                let rel = path
+                    .strip_prefix(base)
+                    .map_err(|e| e.to_string())?
+                    .to_string_lossy()
+                    .to_string();
+                if md.is_dir() {
+                    out.push((rel, FileState::Dir));
+                    walk(&path, base, out)?;
+                } else {
+                    let content = fs::read(&path).map_err(|e| e.to_string())?;
+                    out.push((
+                        rel,
+                        FileState::File {
+                            content,
+                            mode: Some(md.permissions().mode() & 0o7777),
+                        },
+                    ));
+                }
+            }
+            Ok(())
+        }
+        let mut entries = Vec::new();
+        walk(full, full, &mut entries)?;
+        Ok(FileState::Tree { entries })
+    }
+
     fn restore_state(full: &Path, state: &FileState) -> Result<(), String> {
         match state {
             FileState::Absent => match fs::symlink_metadata(full) {
-                Ok(md) if md.is_dir() => fs::remove_dir(full).map_err(|e| e.to_string()),
+                Ok(md) if md.is_dir() => fs::remove_dir_all(full).map_err(|e| e.to_string()),
                 Ok(_) => fs::remove_file(full).map_err(|e| e.to_string()),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
                 Err(e) => Err(e.to_string()),
@@ -363,6 +415,29 @@ impl TxLayer {
                 Ok(())
             }
             FileState::Dir => fs::create_dir_all(full).map_err(|e| e.to_string()),
+            FileState::Tree { entries } => {
+                fs::create_dir_all(full).map_err(|e| e.to_string())?;
+                for (rel, st) in entries {
+                    let target = full.join(rel);
+                    match st {
+                        FileState::Dir => {
+                            fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+                        }
+                        FileState::File { content, mode } => {
+                            if let Some(parent) = target.parent() {
+                                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                            }
+                            fs::write(&target, content).map_err(|e| e.to_string())?;
+                            if let Some(m) = mode {
+                                fs::set_permissions(&target, fs::Permissions::from_mode(*m))
+                                    .map_err(|e| e.to_string())?;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                Ok(())
+            }
         }
     }
 
@@ -377,6 +452,29 @@ impl TxLayer {
             e.insert((full, pre.clone(), pre));
         }
         Ok(())
+    }
+
+    fn tree_ops(base: &Path, entries: &[(String, FileState)], ops: &mut Vec<Op>) {
+        ops.push(Op::Mkdir {
+            path: base.to_path_buf(),
+        });
+        for (rel, state) in entries {
+            let path = base.join(rel);
+            match state {
+                FileState::Dir => ops.push(Op::Mkdir { path }),
+                FileState::File { content, mode } => {
+                    ops.push(Op::Write {
+                        path: path.clone(),
+                        content: content.clone(),
+                    });
+                    if let Some(m) = mode {
+                        ops.push(Op::Chmod { path, mode: *m });
+                    }
+                }
+                FileState::Tree { entries } => Self::tree_ops(&path, entries, ops),
+                FileState::Absent => {}
+            }
+        }
     }
 
     fn states_match(actual: &FileState, want: &FileState) -> bool {
@@ -494,7 +592,7 @@ impl TxLayer {
                         let rel = Self::safe_relative(path)?;
                         let entry = states.get_mut(&rel).ok_or("internal planning error")?;
                         let mode = match &entry.2 {
-                            FileState::Dir => {
+                            FileState::Dir | FileState::Tree { .. } => {
                                 return Err(format!(
                                     "write target is a directory: {}",
                                     rel.display()
@@ -525,7 +623,7 @@ impl TxLayer {
                                 content: content.clone(),
                                 mode: None,
                             },
-                            FileState::Dir => {
+                            FileState::Dir | FileState::Tree { .. } => {
                                 return Err(format!(
                                     "append target is a directory: {}",
                                     rel.display()
@@ -540,7 +638,7 @@ impl TxLayer {
                         let entry = states.get_mut(&rel).ok_or("internal planning error")?;
                         match &entry.2 {
                             FileState::File { .. } => entry.2 = FileState::Absent,
-                            FileState::Dir => {
+                            FileState::Dir | FileState::Tree { .. } => {
                                 return Err(format!("remove refuses directory: {}", rel.display()))
                             }
                             FileState::Absent => {
@@ -556,6 +654,7 @@ impl TxLayer {
                             FileState::File { .. } => {
                                 return Err(format!("mkdir target is a file: {}", rel.display()))
                             }
+                            FileState::Dir => {}
                             _ => entry.2 = FileState::Dir,
                         }
                     }
@@ -574,7 +673,7 @@ impl TxLayer {
                             }
                         };
                         let dst = states.get_mut(&to_rel).ok_or("internal planning error")?;
-                        if matches!(dst.2, FileState::Dir) {
+                        if matches!(dst.2, FileState::Dir | FileState::Tree { .. }) {
                             return Err(format!(
                                 "copy target is a directory: {}",
                                 to_rel.display()
@@ -603,7 +702,7 @@ impl TxLayer {
                             }
                         };
                         let dst = states.get_mut(&to_rel).ok_or("internal planning error")?;
-                        if matches!(dst.2, FileState::Dir) {
+                        if matches!(dst.2, FileState::Dir | FileState::Tree { .. }) {
                             return Err(format!(
                                 "rename target is a directory: {}",
                                 to_rel.display()
@@ -631,6 +730,30 @@ impl TxLayer {
                             _ => {
                                 return Err(format!(
                                     "chmod target is not a file: {}",
+                                    rel.display()
+                                ))
+                            }
+                        }
+                    }
+                    Op::RemoveTree { path } => {
+                        let (rel, full) = Self::resolve_path(&self.root, path)?;
+                        if let std::collections::btree_map::Entry::Vacant(e) =
+                            states.entry(rel.clone())
+                        {
+                            let pre = if full.is_dir() {
+                                Self::capture_tree(&full)?
+                            } else {
+                                Self::capture_state(&full)?
+                            };
+                            e.insert((full, pre.clone(), pre));
+                        }
+                        let entry = states.get_mut(&rel).ok_or("internal planning error")?;
+                        match &entry.2 {
+                            FileState::Dir | FileState::File { .. } => entry.2 = FileState::Absent,
+                            FileState::Tree { .. } => entry.2 = FileState::Absent,
+                            FileState::Absent => {
+                                return Err(format!(
+                                    "recursive delete target is absent: {}",
                                     rel.display()
                                 ))
                             }
@@ -751,6 +874,9 @@ impl TxLayer {
                         }
                     }
                     FileState::Dir => ops.push(Op::Mkdir { path: p.clone() }),
+                    FileState::Tree { entries } => {
+                        Self::tree_ops(p, entries, &mut ops);
+                    }
                 }
             }
         } else {
@@ -841,6 +967,7 @@ impl TxLayer {
                 }
                 FileState::Dir => ops.push(Op::Mkdir { path: rel }),
                 FileState::Absent => ops.push(Op::Remove { path: rel }),
+                FileState::Tree { entries } => Self::tree_ops(&rel, &entries, &mut ops),
             }
         }
         if ops.is_empty() {
@@ -1263,6 +1390,72 @@ mod tests {
         ] {
             let tx = Transaction::new("escape", vec![], ops, None, "t");
             assert!(matches!(txl.apply(&tx), Outcome::Refused { .. }));
+        }
+    }
+
+    #[test]
+    fn recursive_delete_reverts_full_tree() {
+        let root = tmp("rmtree");
+        fs::create_dir_all(root.join("tree/sub")).unwrap();
+        fs::write(root.join("tree/a.txt"), b"a").unwrap();
+        fs::write(root.join("tree/sub/b.txt"), b"b").unwrap();
+        let mut txl = TxLayer::new(&root, root.join("journal.json"));
+        let tx = Transaction::new(
+            "delete directory tree",
+            vec![],
+            vec![Op::RemoveTree {
+                path: "tree".into(),
+            }],
+            Some("recursively removes a directory tree".into()),
+            "t",
+        );
+        assert_eq!(txl.apply(&tx), Outcome::Applied);
+        assert!(!root.join("tree").exists());
+        assert_eq!(txl.revert_last(), Outcome::Applied);
+        assert_eq!(fs::read(root.join("tree/a.txt")).unwrap(), b"a");
+        assert_eq!(fs::read(root.join("tree/sub/b.txt")).unwrap(), b"b");
+        assert!(txl.journal_issues().is_empty());
+    }
+
+    #[test]
+    fn journal_is_owner_only_and_path_normalization_is_bounded() {
+        let root = tmp("perm-prop");
+        let mut txl = TxLayer::new(&root, root.join("journal.json"));
+        let tx = Transaction::new(
+            "write",
+            vec![],
+            vec![Op::Write {
+                path: "a.txt".into(),
+                content: b"x".to_vec(),
+            }],
+            None,
+            "t",
+        );
+        assert_eq!(txl.apply(&tx), Outcome::Applied);
+        assert_eq!(
+            fs::metadata(root.join("journal.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+
+        let parts = ["a", "b", "..", ".", "/", "\\", "x/y", "//"];
+        let mut seed = 0x1234_5678u64;
+        for _ in 0..500 {
+            let mut path = PathBuf::new();
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let n = 1 + (seed as usize % 4);
+            for _ in 0..n {
+                seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                path.push(parts[(seed as usize) % parts.len()]);
+            }
+            if let Ok(clean) = TxLayer::safe_relative(&path) {
+                assert!(clean
+                    .components()
+                    .all(|c| matches!(c, Component::Normal(_))));
+            }
         }
     }
 }

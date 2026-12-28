@@ -6,6 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// A per-person journal store. Path is derived from the person's name.
@@ -21,12 +22,21 @@ impl PersonJournals {
         }
     }
 
-    /// The active person for this process: `MARTA_USER`, else the `name=`
-    /// in `<root>/wizard.conf`, else "marta".
+    /// The active person for this process: `MARTA_USER`, else a non-root
+    /// login name from `USER`/`LOGNAME`, else the `name=` in
+    /// `<root>/wizard.conf`, else "marta".
     pub fn default_person(root: impl AsRef<Path>) -> String {
         if let Ok(u) = std::env::var("MARTA_USER") {
             if !u.trim().is_empty() {
                 return sanitize_person(u.trim());
+            }
+        }
+        for key in ["USER", "LOGNAME"] {
+            if let Ok(u) = std::env::var(key) {
+                let u = u.trim();
+                if !u.is_empty() && u != "root" {
+                    return sanitize_person(u);
+                }
             }
         }
         if let Ok(conf) = fs::read_to_string(root.as_ref().join("wizard.conf")) {
@@ -111,7 +121,9 @@ impl PersonJournal {
 
     pub fn save(&self, path: impl AsRef<Path>) {
         if let Ok(j) = serde_json::to_string(self) {
+            let path = path.as_ref();
             let _ = fs::write(path, j);
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
         }
     }
 }

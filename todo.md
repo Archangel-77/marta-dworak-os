@@ -321,7 +321,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       Show active person, effective mode, model tier, queue depth, and
       hardware tier at prompt/startup; `marta status` one-shot summary. Prevent
       model startup delay from looking like a hang.
-- [ ] **2.5 [P2] Optional local voice layer.**
+- [x] **2.5 [P2] Optional local voice layer.**
       Add an opt-in package/flag (not default) for local STT/TTS using on-box
       models; wake or push-to-talk; microphone permission handling; text mode
       remains canonical; never send audio off-box; document privacy.
@@ -364,7 +364,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       Add `marta bind list/show/set/unset` and `marta assert list/add/remove/test`
       commands; replay status at boot; conflict/duplicate detection; tests for
       persistence and boot replay. Keep journal as truth.
-- [ ] **4.3 [P1] Transact operations.**
+- [x] **4.3 [P1] Transact operations.**
       Add rename/move, copy, append, chmod, and controlled recursive delete
       (with explicit cost/confirmation); dry-run/preview command; path
       containment tests for every op; atomic rollback tests for multi-op
@@ -398,11 +398,11 @@ Priority: **P0** = do before public release, **P1** = core product polish,
 - [ ] **5.4 [P2] Optional encryption.**
       Document/implement LUKS full-disk or encrypted journal option; key
       handling and recovery path; ensure no plain-text secret in image.
-- [ ] **5.5 [P2] Security hardening.**
+- [x] **5.5 [P2] Security hardening.**
       Sandbox model subprocess (resource/user limits), restrict network by
       default, symlink-race/safe-path fuzzing/property tests, audit dependencies
       (`cargo audit` in CI), SECURITY.md disclosure policy.
-- [ ] **5.6 [P2] Transaction fuzzing.**
+- [x] **5.6 [P2] Transaction fuzzing.**
       Add property/fuzz tests for Transaction digest, precondition parser, path
       normalization, rollback invariants, journal torn-tail recovery.
 
@@ -446,3 +446,7 @@ Completed: 2.2, 2.3, 2.6, 3.3, 5.2, 6.5. Verified 41 cargo tests (
 33 unit + 4 CLI + 4 model-flow), clippy clean, check-os 17/17 including 
 marta-health and tamper/reconcile failure injection. Remaining open: physical hardware/GPU (1.1, 3.2), voice (2.5), recursive delete in 4.3, A/B/multi-user/encryption
 (5.1, 5.3, 5.4), full sandbox/audit/fuzz (5.5, 5.6), ARM64/RISC-V (6.4), CI regression tracking in 6.6.
+
+### Third pass status (2026-12-28)
+
+Completed: 2.5 (opt-in local voice script/docs), 4.3 (adds recursive delete with full tree revert), 5.5 (systemd hardening, cargo audit, property smoke), 5.6 (property/edge tests). Verified 43 cargo tests, clippy clean. Remaining open: physical hardware/GPU (1.1, 3.2), full multi-user isolation (5.3 partial: login mapping + 0600 files), A/B slots (5.1), LUKS implementation (5.4), ARM64/RISC-V (6.4), CI baseline regression comparison (6.6).

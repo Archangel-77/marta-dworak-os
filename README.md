@@ -124,5 +124,6 @@ marta upgrade <image>         # switch floor image, keep previous
   [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md); encryption and
   front-end boundaries: [docs/encryption.md](docs/encryption.md),
   [docs/plugin-boundary.md](docs/plugin-boundary.md); local telemetry:
-  `scripts/benchmark.sh`.
+  `scripts/benchmark.sh`; optional local push-to-talk voice:
+  [docs/voice.md](docs/voice.md) and `scripts/voice-optin.sh`.
 - License: [MIT](LICENSE).

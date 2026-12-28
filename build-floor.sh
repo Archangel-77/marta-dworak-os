@@ -75,6 +75,7 @@ if [ ! -x "$REPO_DIR/tx/target/release/marta" ] && command -v cargo >/dev/null 2
   (cd "$REPO_DIR/tx" && cargo build --release >/dev/null 2>&1) || true
 fi
 if [ -x "$REPO_DIR/tx/target/release/marta" ]; then
+  mkdir -p /mnt/floor/var/lib/marta
   install -m755 "$REPO_DIR/tx/target/release/marta" /mnt/floor/usr/local/bin/marta
   install -m755 "$REPO_DIR/tx/target/release/daemon" /mnt/floor/usr/local/bin/marta-daemon
   if [ -x /usr/local/bin/ollama ]; then
@@ -151,6 +152,16 @@ RestartSec=3
 OOMScoreAdjust=500
 MemoryHigh=75%
 MemoryMax=85%
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/root/.ollama
 
 [Install]
 WantedBy=multi-user.target
@@ -217,6 +228,15 @@ Environment=OLLAMA_HOST=127.0.0.1:11434
 ExecStart=/usr/local/bin/marta-daemon
 Restart=always
 RestartSec=2
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+ReadWritePaths=/var/lib/marta /run /root/.ollama
 
 [Install]
 WantedBy=multi-user.target

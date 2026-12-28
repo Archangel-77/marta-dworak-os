@@ -23,7 +23,7 @@ All commands honor `MARTA_ROOT` (default `/var/lib/marta`) and `MARTA_USER`
 | `marta log [n]` / `marta history [n]` | journal tail |
 | `marta explain` | last transaction with pre/post diff preview |
 | `marta preview <utterance>` | resolve through the model and print planned ops without applying anything |
-| `marta transact` ops | model/resolver maps write, append, copy, rename/move, remove, mkdir, and chmod (mode from octal content/intent, `executable`, or `read-only`) |
+| `marta transact` ops | model/resolver maps write, append, copy, rename/move, remove, mkdir, chmod (mode from octal content/intent, `executable`, or `read-only`), and recursive directory delete (explicit cost; full tree snapshot journaled for restore) |
 | `marta verify` | validate journal warning, sequence, digests, and disk agreement |
 | `marta export <file>` | export journal as JSON array |
 | `marta import <file>` | validate JSON array (increasing seq, 64-hex digests) and atomically install as JSONL |

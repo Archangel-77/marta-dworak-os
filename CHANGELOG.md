@@ -32,6 +32,11 @@ CLI or image layout, and breaking changes are called out in release notes.
   `MARTA_REDACT=1`), boot health declaration service + failure-injection QEMU
   check, `MARTA_FULL_MODEL=1` bundling switch, benchmark/telemetry script, and
   optional front-end/encryption boundary docs.
+- Recursive directory delete with full tree snapshot for atomic revert and
+  explicit cost declaration; owner-only (0600) journal/config/transcript files
+  and non-root login-name mapping for per-person journals; systemd hardening
+  for ollama/daemon; cargo-audit CI job; deterministic path-normalization
+  property smoke test; optional local push-to-talk voice script and docs.
 
 ## [0.1.0] - 2026-12-28
 

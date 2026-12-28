@@ -45,8 +45,13 @@ LOOP=$(losetup -f --show -P "$OUT")
 ESP_DEV="${LOOP}p2"
 for _ in $(seq 1 40); do
   [ -b "$ESP_DEV" ] && break
+  partx -a "$LOOP" >/dev/null 2>&1 || true
   sleep 0.25
 done
+if [ ! -b "$ESP_DEV" ]; then
+  blockdev --rereadpt "$LOOP" >/dev/null 2>&1 || true
+  sleep 1
+fi
 sync
 [ -b "$ESP_DEV" ] || { echo "partition device $ESP_DEV did not appear"; exit 1; }
 mkfs.vfat -F 32 -n MARTAUSB "$ESP_DEV" >/dev/null

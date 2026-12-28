@@ -54,7 +54,10 @@ impl VarianceLog {
             let _ = fs::create_dir_all(parent);
         }
         if let Ok(j) = serde_json::to_string(self) {
+            let path = path.as_ref();
             let _ = fs::write(path, j);
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
         }
     }
 

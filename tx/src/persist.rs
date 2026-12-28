@@ -8,6 +8,7 @@
 use crate::{Op, Transaction};
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// A binding: a name to a value, persisted.
@@ -40,7 +41,9 @@ impl Persist {
 
     pub fn save(&self, path: impl AsRef<Path>) {
         if let Ok(j) = serde_json::to_string(self) {
+            let path = path.as_ref();
             let _ = fs::write(path, j);
+            let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
         }
     }
 
