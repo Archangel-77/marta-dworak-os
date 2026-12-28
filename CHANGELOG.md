@@ -62,7 +62,9 @@ CLI or image layout, and breaking changes are called out in release notes.
   controllers plus AHCI/NVMe/USB-storage modules before showing the disk list.
   Verified in QEMU with Secure Boot and a QEMU xHCI USB keyboard: typing `1`
   selects the disk and `n` aborts without writing. Optional `marta.debug=1`
-  prints loaded modules/input devices to ttyS0.
+  prints loaded modules/input devices to ttyS0. The disk list and selected
+  target now also print the drive serial (`/sys/block/*/device/serial`), making
+  identical NVMe models distinguishable before erasing anything.
 
 ### Changed
 - Dedicated the OS with the message "Thank you for showing me how to walk

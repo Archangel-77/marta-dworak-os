@@ -145,7 +145,8 @@ else
     name="${d##*/}"
     sz=$(cat "/sys/block/$name/size" 2>/dev/null || echo 0)
     model=$(cat "/sys/block/$name/device/model" 2>/dev/null || echo unknown)
-    echo "  [$idx] $d  $((sz / 2 / 1024)) MiB  $model"
+    serial=$(cat "/sys/block/$name/device/serial" 2>/dev/null || cat "/sys/block/$name/serial" 2>/dev/null || cat "/sys/block/$name/device/wwid" 2>/dev/null || true)
+    echo "  [$idx] $d  $((sz / 2 / 1024)) MiB  $model${serial:+  serial=$serial}"
   done
   echo "The installer replaces the ENTIRE selected disk (partition table + 8 GiB Marta image)."
   echo "The Windows disk is untouched only if you select the other disk."
@@ -170,7 +171,8 @@ fi
 name="${DISK##*/}"
 sz=$(cat "/sys/block/$name/size" 2>/dev/null || echo 0)
 model=$(cat "/sys/block/$name/device/model" 2>/dev/null || echo unknown)
-echo "Selected target: $DISK  $((sz / 2 / 1024)) MiB  $model"
+serial=$(cat "/sys/block/$name/device/serial" 2>/dev/null || cat "/sys/block/$name/serial" 2>/dev/null || cat "/sys/block/$name/device/wwid" 2>/dev/null || true)
+echo "Selected target: $DISK  $((sz / 2 / 1024)) MiB  $model${serial:+  serial=$serial}"
 echo "WARNING: ALL DATA on $DISK will be erased and replaced by Marta Dworak OS."
 if [ -z "$TARGET" ] && [ "$YES" != "1" ]; then
   printf "Type YES to confirm installation (anything else aborts): "
