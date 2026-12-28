@@ -1,7 +1,32 @@
-# Encryption options (roadmap)
+# Encryption options
 
-Encryption is **not yet automated** in the installer or journal layer. Until
-LUKS support is integrated (todo 5.4), treat the floor as unprotected at rest.
+Two opt-in paths are documented: TPM-bound encrypted state (implemented) and
+manual full-disk LUKS (advanced). Root filesystem encryption is not yet
+automated in the installer; `/var/lib/marta` state protection is the supported
+implemented path.
+
+## TPM-bound encrypted journal/state (implemented)
+
+On a machine with TPM 2.0 (QEMU: swtpm + tpm-tis), run as root:
+
+```bash
+marta tpm status
+marta tpm encrypt --recovery-key-file /root/recovery.key   # or interactive prompt
+```
+
+This creates `/var/lib/marta.luks` (LUKS2, argon2id, default 512 MiB; override
+`MARTA_STATE_MB`), formats ext4, migrates `/var/lib/marta`, mounts it, and
+enrolls TPM2 PCR 7 (`MARTA_TPM_PCRS` to override) with the recovery passphrase
+retained in a LUKS keyslot. It adds:
+
+- `/etc/crypttab`: `marta-state /var/lib/marta.luks none luks,tpm2-device=auto`
+- `/etc/fstab`: `/dev/mapper/marta-state /var/lib/marta ext4 defaults 0 2`
+
+On reboot systemd-cryptsetup unlocks via TPM2 automatically; if TPM fails,
+the recovery passphrase can unlock the volume. `marta tpm unlock` attaches and
+mounts manually; `marta-doctor` reports TPM/LUKS status. Verified in QEMU with
+swtpm: encryption, reboot auto-unlock, persisted file read-back, and 21/21
+doctor pass. Full-disk root encryption remains a future enhancement.
 
 ## Whole-disk LUKS (manual, advanced)
 

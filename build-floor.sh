@@ -6,6 +6,8 @@ set -euo pipefail
 FLOOR=/opt/marta/floor
 IMG=/opt/marta/floor.raw
 REPO_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$REPO_DIR/scripts/sb-lib.sh"
+sb_require
 
 # 1. Rootfs
 if [ ! -d "$FLOOR/etc" ]; then
@@ -25,10 +27,12 @@ echo "$KVER" > "$FLOOR/boot/kver"
 # 3. Image (raw, not qcow2 â€” mkfs cannot see qcow2's virtual size)
 rm -f "$IMG"
 truncate -s 8G "$IMG"
-sfdisk --quiet "$IMG" <<'EOF'
+ESP_SECTORS=131072
+if [ "$(sb_mode)" != "off" ]; then ESP_SECTORS=524288; fi
+sfdisk --quiet "$IMG" <<EOF
 label: gpt
 start=2048, size=2048, type=21686148-6449-6E6F-744E-656564454649
-start=4096, size=131072, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+start=4096, size=$ESP_SECTORS, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
 EOF
 LOOP=$(losetup -f --show -P "$IMG")
@@ -59,9 +63,11 @@ chroot /mnt/floor /bin/bash -c "
       if apt-cache show \"\$p\" >/dev/null 2>&1; then GPU_PKGS=\"\$GPU_PKGS \$p\"; fi
     done
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod \$GPU_PKGS >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs \$GPU_PKGS >/dev/null
   ln -sf /lib/systemd/systemd /sbin/init
-  printf 'virtio\nvirtio_blk\nvirtio_pci\next2\nahci\nnvme\nsd_mod\nusb_storage\ne1000\nigc\n' > /etc/initramfs-tools/modules
+  printf 'virtio\nvirtio_blk\nvirtio_pci\next2\nahci\nnvme\nsd_mod\nusb_storage\ne1000\nigc\ntpm_tis\ntpm_crb\ndm_crypt\n' > /etc/initramfs-tools/modules
+  mkdir -p /etc/modules-load.d
+  printf 'tpm_tis\ntpm_crb\ndm_crypt\n' > /etc/modules-load.d/marta-tpm.conf
   update-initramfs -c -k $KVER
   sed -i 's/^root:\*:/root::/' /etc/shadow
 "
@@ -301,9 +307,15 @@ grub-install --target=x86_64-efi \
   --efi-directory=/mnt/floor-esp \
   --boot-directory=/mnt/floor/boot \
   --removable --no-nvram \
-  --modules="part_gpt fat ext2 search search_fs_uuid linux normal configfile echo"
+  --modules="part_gpt fat ext2 search search_fs_uuid search_fs_file chain linux normal configfile echo"
 mkdir -p /mnt/floor-esp/EFI/BOOT
 cp /mnt/floor/boot/grub/grub.cfg /mnt/floor-esp/EFI/BOOT/grub.cfg
+if [ "$(sb_mode)" != "off" ]; then
+  cp /mnt/floor-esp/EFI/BOOT/BOOTX64.EFI /tmp/marta-floor-grub.efi
+  sb_prepare_efi /mnt/floor-esp /mnt/floor/boot/vmlinuz "/mnt/floor/boot/initrd.img-$KVER" \
+    "root=UUID=$ROOT_UUID rw console=ttyS0,115200n8 console=tty0" /tmp/marta-floor-grub.efi
+  echo "Secure Boot floor layout: mode=$(sb_mode)"
+fi
 umount /mnt/floor/sys /mnt/floor/proc /mnt/floor/dev
 umount /mnt/floor-esp
 sync

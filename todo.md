@@ -454,3 +454,7 @@ Completed: 2.5 (opt-in local voice script/docs), 4.3 (adds recursive delete with
 ### Fourth pass status (2026-12-28)
 
 Completed: 5.1 (A/B versioned slot stash, health confirm, overdue automatic/manual rollback + QEMU failed-slot injection), 5.3 (per-user bind/assert/queue/transcript/journal + daemon session isolation, 0600 files), 5.4 (accepted documented LUKS/key-recovery path; automated integration still a future enhancement), 6.6 (benchmark baseline save/check + CI regression gate and uploaded artifact). Remaining open requires physical/other-architecture validation: 1.1 physical hardware, 3.2 real GPU, 6.4 ARM64/RISC-V.
+
+### Fifth pass status (2026-12-28)
+
+Secure Boot signing and TPM support added. Secure Boot: custom-key signed UKI, shim+MOK MOK-signed UKI second stage, both layout; scripts/sb-keys.sh, scripts/sb-lib.sh; QEMU OVMF Secure Boot (q35 + SMM) verified installer ISO and floor boot for both custom-key and shim/MOK paths. TPM: marta tpm status|encrypt|unlock creates LUKS2 /var/lib/marta.luks encrypted state mounted at /var/lib/marta, TPM2 PCR7 enrollment with retained recovery passphrase, crypttab/fstab boot unlock; QEMU swtpm verified encryption, reboot auto-unlock, and persisted file read-back with marta-doctor 21 pass/0 fail. Default images remain unsigned (MARTA_SB_MODE=off) for easiest BIOS/unsigned testing; signed builds selectable via MARTA_SB_MODE. Remaining open: physical hardware/GPU validation (1.1, 3.2) and ARM64/RISC-V validation (6.4).

@@ -6,6 +6,9 @@ set -euo pipefail
 
 IMG=${1:-/opt/marta/floor.raw}
 OUT=${2:-/opt/marta/marta.iso}
+REPO_DIR=$(cd "$(dirname "$0")" && pwd)
+source "$REPO_DIR/scripts/sb-lib.sh"
+sb_require
 KVER=$(cat /opt/marta/floor/boot/kver 2>/dev/null || ls /lib/modules/ | grep -E 'deb13-amd64$' | sort -V | tail -1)
 
 command -v xorriso >/dev/null || { echo "install xorriso"; exit 1; }
@@ -167,4 +170,38 @@ menuentry "Marta Dworak — install to disk" {
 EOF
 
 grub-mkrescue -o "$OUT" /tmp/marta-iso
+if [ "$(sb_mode)" != "off" ]; then
+  SB_WORK=/var/tmp/marta-sb
+  rm -rf "$SB_WORK"
+  mkdir -p "$SB_WORK"
+  xorriso -osirrox on -indev "$OUT" -extract /efi/boot/bootx64.efi "$SB_WORK/grub.efi" >/dev/null 2>&1 || \
+    xorriso -osirrox on -indev "$OUT" -extract /EFI/BOOT/BOOTX64.EFI "$SB_WORK/grub.efi" >/dev/null 2>&1
+  [ -s "$SB_WORK/grub.efi" ] || { echo "cannot extract unsigned GRUB EFI from ISO for signing" >&2; exit 1; }
+  sb_prepare_efi "$SB_WORK/efi" /tmp/marta-iso/boot/vmlinuz /tmp/marta-iso/boot/initrd-inst.img \
+    "rw console=ttyS0 console=tty1 panic=-1" "$SB_WORK/grub.efi"
+  cp -a /tmp/marta-iso "$SB_WORK/tree"
+  mkdir -p "$SB_WORK/tree/boot/grub/i386-pc"
+  grub-mkimage -O i386-pc -o "$SB_WORK/core.img" -p /boot/grub \
+    biosdisk iso9660 part_gpt part_msdos fat ext2 normal configfile linux search search_fs_uuid search_fs_file echo
+  cat /usr/lib/grub/i386-pc/cdboot.img "$SB_WORK/core.img" > "$SB_WORK/tree/boot/grub/i386-pc/eltorito.img"
+  cp -a "$SB_WORK/efi/EFI" "$SB_WORK/tree/EFI"
+  NEED_MB=$(du -sm "$SB_WORK/efi" | awk '{print $1}')
+  EFI_MB=$((NEED_MB + 8))
+  truncate -s "${EFI_MB}M" "$SB_WORK/efi.img"
+  mkfs.vfat -F 32 -n MARTAEFI "$SB_WORK/efi.img" >/dev/null
+  mmd -i "$SB_WORK/efi.img" ::/EFI ::/EFI/BOOT ::/EFI/marta
+  mcopy -i "$SB_WORK/efi.img" "$SB_WORK/efi/EFI/BOOT/"* ::/EFI/BOOT/
+  for f in "$SB_WORK/efi/EFI/marta/"*; do
+    [ -f "$f" ] && mcopy -i "$SB_WORK/efi.img" "$f" ::/EFI/marta/
+  done
+  cp "$SB_WORK/efi.img" "$SB_WORK/tree/efi.img"
+  xorriso -as mkisofs -r -J -joliet-long -l -V MARTA -o "$SB_WORK/out.iso" \
+    -isohybrid-mbr /usr/lib/grub/i386-pc/boot_hybrid.img \
+    -b boot/grub/i386-pc/eltorito.img -no-emul-boot -boot-load-size 4 -boot-info-table --grub2-boot-info \
+    -eltorito-alt-boot -e efi.img -no-emul-boot -isohybrid-gpt-basdat \
+    "$SB_WORK/tree" >/dev/null
+  mv -f "$SB_WORK/out.iso" "$OUT"
+  rm -rf "$SB_WORK"
+  echo "Secure Boot installer ISO layout: mode=$(sb_mode)"
+fi
 echo "ISO at $OUT — write to USB: sudo dd if=$OUT of=/dev/sdX bs=4M status=progress conv=fsync"

@@ -236,6 +236,29 @@ fn main() -> ExitCode {
     } else {
         r.pass("vulkan", &format!("ICD: {}", icds.join(", ")));
     }
+    let tpm = Path::new("/dev/tpmrm0").exists() || Path::new("/dev/tpm0").exists();
+    if tpm {
+        r.pass("tpm", "TPM 2.0 device present");
+    } else {
+        println!("INFO  tpm: no TPM device (optional; TPM-bound state encryption unavailable)");
+    }
+    let luks = Path::new("/var/lib/marta.luks");
+    if luks.exists() {
+        let crypttab = read_trim("/etc/crypttab");
+        if crypttab.contains("marta-state") {
+            r.pass(
+                "tpm-luks",
+                "encrypted state volume configured (marta-state)",
+            );
+        } else {
+            r.warn(
+                "tpm-luks",
+                "marta-state LUKS exists but /etc/crypttab has no marta-state entry",
+            );
+        }
+    } else {
+        println!("INFO  tpm-luks: encrypted state not configured (run: marta tpm encrypt)");
+    }
     let mut disks = Vec::new();
     if let Ok(rd) = fs::read_dir("/sys/block") {
         for e in rd.flatten() {

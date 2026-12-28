@@ -1,29 +1,59 @@
-# Secure Boot
+# Secure Boot signing
 
-The current images ship an **unsigned** GRUB and kernel. On UEFI machines
-with Secure Boot enabled, the firmware will reject the bootloader.
+The default image remains unsigned for easiest development/BIOS testing. Signed
+UEFI boot is built by enabling `MARTA_SB_MODE`:
 
-## Recommended path for now
+- **`uki`** - custom-key signed Unified Kernel Image (kernel+initrd+cmdline in
+  one PE) as `EFI/BOOT/BOOTX64.EFI`; firmware must trust the `db` certificate
+  (`/opt/marta/sb/db.crt`). BIOS boot is unchanged GRUB.
+- **`shim`** - Microsoft-signed shim as `BOOTX64.EFI`; the second stage is a
+  MOK-signed UKI (stock Debian shim probes `fbx64.efi`/`grubx64.efi` in
+  `EFI/BOOT`), with `mmx64.efi` for MOK management. Enroll the MOK certificate
+  (`/opt/marta/sb/mok.der`) via `mokutil --import` or firmware MOK management.
+- **`both`** - shim/MOK is the default UEFI path, and the db-signed UKI is also
+  shipped at `EFI/marta/marta-db.efi` for firmware that trusts only the custom
+  db key.
 
-1. Enter firmware setup and disable Secure Boot.
-2. Boot the ISO/USB, install, and verify `marta-doctor` reports
-   `PASS  secure-boot: Secure Boot is off (expected for unsigned GRUB)`.
-3. Record the firmware setting in your hardware report.
+## Build signed images
 
-If you re-enable Secure Boot later, the installed system will not boot until
-you either disable it again or sign the boot chain.
+```bash
+scripts/sb-keys.sh                 # creates /opt/marta/sb/{db,mok}.{key,crt,der}
+MARTA_SB_MODE=both ./build-floor.sh
+MARTA_SB_MODE=both ./build-iso.sh
+MARTA_SB_MODE=both ./build-usb.sh
+```
 
-## Signing your own local build (advanced)
+Keys live outside the repo (`/opt/marta/sb`, mode 0700, private keys 0600).
+Use `MARTA_SB_DIR` / `MARTA_SB_KEY` / `MARTA_SB_CERT` / `MARTA_MOK_KEY` /
+`MARTA_MOK_CERT` for another key location.
 
-You can sign GRUB and the kernel with your own keys and enroll them via MOK:
+## Enrollment
 
-1. Generate a Machine Owner Key and enroll it with `mokutil --import` from a
-   trusted Linux environment.
-2. Sign `grubx64.efi`, `shimx64.efi` (if using shim), and `vmlinuz` with
-   `sbsign`/`sign-file` using that key.
-3. Build the ISO/USB with signed binaries and enable shim/MOK verification in
-   firmware.
-4. Verify `marta-doctor` shows Secure Boot on and the system still boots.
+- **MOK path (stock Secure Boot):** run `mokutil --import /opt/marta/sb/mok.der`
+  from a trusted Linux environment, reboot, enroll in MokManager. Firmware must
+  trust the Microsoft-signed shim (default firmware db normally does).
+- **Custom db / UKI path:** enroll `db.der` (and PK/KEK/db) in firmware setup,
+  or pre-enroll in QEMU vars with `virt-fw-vars`.
 
-This is not automated yet (roadmap item 1.7 follow-up). Never disable
-verification in firmware as a shortcut; use your own enrolled key.
+## QEMU verification
+
+Secure Boot OVMF needs SMM: use `OVMF_CODE_4M.secboot.fd` with
+`-machine q35,smm=on -global driver=cfi.pflash01,property=secure,value=on`.
+
+```bash
+virt-fw-vars -i /usr/share/OVMF/OVMF_VARS_4M.ms.fd -o /tmp/sb-vars.fd \
+  --add-db 11111111-2222-3333-4444-555555555555 /opt/marta/sb/mok.crt \
+  --add-mok 11111111-2222-3333-4444-555555555555 /opt/marta/sb/mok.crt \
+  --sb
+qemu-system-x86_64 -enable-kvm -cpu host -machine q35,smm=on \
+  -global driver=cfi.pflash01,property=secure,value=on -m 2G -smp 4 -nographic \
+  -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.secboot.fd \
+  -drive if=pflash,format=raw,file=/tmp/sb-vars.fd \
+  -cdrom /opt/marta/marta.iso
+```
+
+Verified in QEMU: custom-key UKI installer ISO and floor boot; shim/MOK
+installer ISO and floor boot; both show `EFI stub: UEFI Secure Boot is enabled`
+and `Kernel is locked down from EFI Secure Boot`. Physical hardware validation
+still needs a real machine (Secure Boot off remains the fallback requirement
+for unsigned images).

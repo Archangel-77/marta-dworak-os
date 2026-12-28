@@ -10,6 +10,9 @@ All commands honor `MARTA_ROOT` (default `/var/lib/marta`) and `MARTA_USER`
 | `marta status` | person, requested/effective mode, model availability, hardware tier, journal size, queue depth, daemon online/offline |
 | `marta cancel` | clear queued utterances (asks daemon via IPC, or clears queue directly if offline) |
 | `marta transcript [show [n]\|export <file>\|clear]` | local session transcript under `<root>/session.log`; set `MARTA_REDACT=1` on export to mask emails/IPv4; disable writes with `MARTA_TRANSCRIPT=0` |
+| `marta tpm status` | show TPM device, encrypted state file, crypttab/fstab configuration |
+| `marta tpm encrypt [--recovery-key-file <file>]` | create LUKS2 state volume, enroll TPM2 PCR 7, migrate `/var/lib/marta`, configure boot unlock (recovery keyslot retained) |
+| `marta tpm unlock` | manually attach via TPM2 and mount the encrypted state volume |
 | `marta mode` | show mode; `marta mode cautious\|normal\|bold` persists tier in `wizard.conf` |
 | `marta model status` | backend diagnostics: selected/requested model, fallback, Vulkan/CUDA runner, ICDs, GPU devices, model list |
 | `marta model list` | compact effective model plus `ollama list` |

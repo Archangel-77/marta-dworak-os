@@ -119,7 +119,8 @@ marta upgrade <image>         # switch floor image, keep previous
   [docs/commands.md](docs/commands.md), demo:
   [docs/demo-session.md](docs/demo-session.md).
 - Building/releasing/offline: [docs/building.md](docs/building.md),
-  [INSTALL.md](INSTALL.md); Secure Boot: [docs/SECURE_BOOT.md](docs/SECURE_BOOT.md).
+  [INSTALL.md](INSTALL.md); Secure Boot signing: [docs/SECURE_BOOT.md](docs/SECURE_BOOT.md);
+  TPM-bound LUKS state: [docs/encryption.md](docs/encryption.md).
 - Contributing/security: [CONTRIBUTING.md](CONTRIBUTING.md),
   [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md); encryption and
   front-end boundaries: [docs/encryption.md](docs/encryption.md),

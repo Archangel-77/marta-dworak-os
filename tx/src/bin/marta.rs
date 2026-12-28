@@ -24,6 +24,7 @@ marta — speak to the OS.
   marta status     person, mode, model, daemon, queue, journal summary
   marta cancel     clear queued utterances in the daemon backlog
   marta transcript show | export <file> | clear local session transcript
+  marta tpm        status | encrypt --recovery-key-file <file> | unlock
   marta mode       show or set the mode tier
   marta model      status/list | full | reduced | import <gguf> [name]
   marta bind       list | show <name> | set <name> <value> | unset <name>
@@ -67,6 +68,10 @@ fn main() -> ExitCode {
         }
         Some("transcript") => {
             transcript_cmd(&args[1..]);
+            ExitCode::SUCCESS
+        }
+        Some("tpm") => {
+            tpm_cmd(&args[1..]);
             ExitCode::SUCCESS
         }
         Some("mode") => {
@@ -1169,6 +1174,307 @@ fn prune_journal(args: &[String]) {
         tx.list().len(),
         jp.display()
     );
+}
+
+fn tpm_luks_path(r: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.luks", r.display()))
+}
+
+fn tpm_present() -> bool {
+    Path::new("/dev/tpmrm0").exists() || Path::new("/dev/tpm0").exists()
+}
+
+fn tool(name: &str, fallback: &str) -> String {
+    if Path::new(fallback).exists() {
+        fallback.to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+fn tpm_status(r: &Path) {
+    println!(
+        "tpm device: {}",
+        if tpm_present() {
+            "present"
+        } else {
+            "not found"
+        }
+    );
+    let luks = tpm_luks_path(r);
+    if luks.exists() {
+        let is_luks = Command::new(tool("cryptsetup", "/usr/sbin/cryptsetup"))
+            .args(["isLuks", &luks.to_string_lossy()])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        println!("tpm luks: {} (LUKS={is_luks})", luks.display());
+        let crypttab = fs::read_to_string("/etc/crypttab").unwrap_or_default();
+        println!(
+            "crypttab: {}",
+            if crypttab.contains("marta-state") {
+                "configured"
+            } else {
+                "missing marta-state"
+            }
+        );
+        let fstab = fs::read_to_string("/etc/fstab").unwrap_or_default();
+        println!(
+            "fstab: {}",
+            if fstab.contains("/dev/mapper/marta-state") {
+                "configured"
+            } else {
+                "missing /dev/mapper/marta-state"
+            }
+        );
+    } else {
+        println!("tpm luks: not configured ({})", luks.display());
+    }
+}
+
+fn ensure_line(path: &str, marker: &str, line: &str) -> Result<(), String> {
+    let old = fs::read_to_string(path).unwrap_or_default();
+    if old
+        .lines()
+        .any(|l| l.trim_start().starts_with(marker) || l.contains(marker))
+    {
+        return Ok(());
+    }
+    fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut f| writeln!(f, "{line}"))
+        .map_err(|e| e.to_string())
+}
+
+fn tpm_encrypt(r: &Path, args: &[String]) -> Result<(), String> {
+    if !tpm_present() {
+        return Err("no TPM device (/dev/tpm0 or /dev/tpmrm0) found".into());
+    }
+    let luks = tpm_luks_path(r);
+    if luks.exists() {
+        return Err(format!(
+            "{} already exists; refusing to overwrite",
+            luks.display()
+        ));
+    }
+    let mounts = fs::read_to_string("/proc/mounts").unwrap_or_default();
+    if mounts.lines().any(|l| {
+        l.split_whitespace()
+            .nth(1)
+            .map(|m| m == r.to_string_lossy())
+            .unwrap_or(false)
+    }) {
+        return Err(format!("{} is already a mountpoint", r.display()));
+    }
+    let key = if let Some(i) = args.iter().position(|a| a == "--recovery-key-file") {
+        let f = args.get(i + 1).ok_or("--recovery-key-file needs a path")?;
+        fs::read_to_string(f).map_err(|e| format!("recovery key file: {e}"))?
+    } else {
+        eprintln!("Enter a recovery passphrase for the encrypted state volume (input is visible):");
+        let mut line = String::new();
+        std::io::stdin()
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        line
+    };
+    let key = key.trim();
+    if key.len() < 8 {
+        return Err("recovery passphrase must be at least 8 characters".into());
+    }
+    let keyfile = env::temp_dir().join(format!("marta-recovery-key-{}", std::process::id()));
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::write(&keyfile, format!("{key}\n")).map_err(|e| e.to_string())?;
+        fs::set_permissions(&keyfile, fs::Permissions::from_mode(0o600))
+            .map_err(|e| e.to_string())?;
+    }
+    let cleanup_key = || {
+        let _ = fs::remove_file(&keyfile);
+    };
+    let size_mb = env::var("MARTA_STATE_MB")
+        .ok()
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(512);
+    let f = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&luks)
+        .map_err(|e| e.to_string())?;
+    f.set_len(size_mb * 1024 * 1024)
+        .map_err(|e| e.to_string())?;
+    drop(f);
+    let cryptsetup = tool("cryptsetup", "/usr/sbin/cryptsetup");
+    let status = Command::new(&cryptsetup)
+        .args([
+            "luksFormat",
+            "--batch-mode",
+            "--type",
+            "luks2",
+            "--pbkdf",
+            "argon2id",
+            "--key-file",
+        ])
+        .arg(&keyfile)
+        .arg(&luks)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        let _ = fs::remove_file(&luks);
+        cleanup_key();
+        return Err("cryptsetup luksFormat failed".into());
+    }
+    let pcrs = env::var("MARTA_TPM_PCRS").unwrap_or_else(|_| "7".into());
+    let enroll = Command::new(tool("systemd-cryptenroll", "/usr/bin/systemd-cryptenroll"))
+        .arg(format!("--unlock-key-file={}", keyfile.display()))
+        .args(["--tpm2-device=auto", &format!("--tpm2-pcrs={pcrs}")])
+        .arg(&luks)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !enroll.success() {
+        let _ = fs::remove_file(&luks);
+        cleanup_key();
+        return Err("systemd-cryptenroll TPM2 enrollment failed".into());
+    }
+    let _ = Command::new("systemctl")
+        .args(["stop", "marta-daemon.service"])
+        .status();
+    let open = Command::new(&cryptsetup)
+        .args(["open", "--key-file"])
+        .arg(&keyfile)
+        .arg(&luks)
+        .arg("marta-state")
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !open.success() {
+        cleanup_key();
+        return Err("cryptsetup open failed".into());
+    }
+    let fmt = Command::new(tool("mkfs.ext4", "/usr/sbin/mkfs.ext4"))
+        .args(["-q", "-F", "/dev/mapper/marta-state"])
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !fmt.success() {
+        let _ = Command::new(&cryptsetup)
+            .args(["close", "marta-state"])
+            .status();
+        cleanup_key();
+        return Err("mkfs.ext4 failed on encrypted state".into());
+    }
+    let mig = PathBuf::from("/run/marta-migrate");
+    let _ = fs::create_dir_all(&mig);
+    let mounted = Command::new("mount")
+        .arg("/dev/mapper/marta-state")
+        .arg(&mig)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if !mounted {
+        let _ = Command::new(&cryptsetup)
+            .args(["close", "marta-state"])
+            .status();
+        cleanup_key();
+        return Err("could not mount encrypted state for migration".into());
+    }
+    if r.is_dir() {
+        let _ = Command::new("cp")
+            .arg("-a")
+            .arg(format!("{}/.", r.display()))
+            .arg(&mig)
+            .status();
+    }
+    let _ = Command::new("sync").status();
+    let _ = Command::new("umount").arg(&mig).status();
+    let _ = fs::remove_dir(&mig);
+    if let Ok(rd) = fs::read_dir(r) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                let _ = fs::remove_dir_all(&p);
+            } else {
+                let _ = fs::remove_file(&p);
+            }
+        }
+    }
+    let mounted_r = Command::new("mount")
+        .arg("/dev/mapper/marta-state")
+        .arg(r)
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    cleanup_key();
+    if !mounted_r {
+        return Err("state formatted and migrated but mounting over root failed".into());
+    }
+    ensure_line(
+        "/etc/crypttab",
+        "marta-state",
+        &format!("marta-state {} none luks,tpm2-device=auto", luks.display()),
+    )?;
+    ensure_line(
+        "/etc/fstab",
+        "/dev/mapper/marta-state",
+        &format!("/dev/mapper/marta-state {} ext4 defaults 0 2", r.display()),
+    )?;
+    let _ = Command::new("systemctl").args(["daemon-reload"]).status();
+    let _ = Command::new("systemctl")
+        .args(["start", "marta-daemon.service"])
+        .status();
+    println!(
+        "TPM-bound LUKS state configured: {} ({} MiB), PCRs={}, recovery passphrase keyslot retained",
+        luks.display(),
+        size_mb,
+        pcrs
+    );
+    Ok(())
+}
+
+fn tpm_unlock(r: &Path) -> Result<(), String> {
+    let luks = tpm_luks_path(r);
+    if !luks.exists() {
+        return Err(format!("no encrypted state file at {}", luks.display()));
+    }
+    let st = Command::new("systemd-cryptsetup")
+        .arg("attach")
+        .arg("marta-state")
+        .arg(&luks)
+        .arg("none")
+        .arg("tpm2-device=auto")
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !st.success() {
+        return Err("systemd-cryptsetup attach failed (use recovery passphrase at console)".into());
+    }
+    let _ = fs::create_dir_all(r);
+    let m = Command::new("mount")
+        .arg("/dev/mapper/marta-state")
+        .arg(r)
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !m.success() {
+        return Err("mount failed".into());
+    }
+    println!("unlocked and mounted {} via TPM2", r.display());
+    Ok(())
+}
+
+fn tpm_cmd(args: &[String]) {
+    let r = root();
+    match args.first().map(|s| s.as_str()) {
+        None | Some("status") => tpm_status(&r),
+        Some("encrypt") => {
+            if let Err(e) = tpm_encrypt(&r, &args[1..]) {
+                eprintln!("marta tpm encrypt: {e}");
+            }
+        }
+        Some("unlock") => {
+            if let Err(e) = tpm_unlock(&r) {
+                eprintln!("marta tpm unlock: {e}");
+            }
+        }
+        Some(other) => eprintln!("marta tpm: unknown '{other}' (use: status|encrypt|unlock)"),
+    }
 }
 
 fn root() -> PathBuf {

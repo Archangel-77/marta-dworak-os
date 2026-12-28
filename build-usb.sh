@@ -28,6 +28,7 @@ mkdir -p "$WORK/boot" "$WORK/marta"
 xorriso -osirrox on -indev "$ISO" -extract /boot/vmlinuz "$WORK/boot/vmlinuz" >/dev/null 2>&1
 xorriso -osirrox on -indev "$ISO" -extract /boot/initrd-inst.img "$WORK/boot/initrd-inst.img" >/dev/null 2>&1
 xorriso -osirrox on -indev "$ISO" -extract /marta/floor.raw.gz "$WORK/marta/floor.raw.gz" >/dev/null 2>&1
+xorriso -osirrox on -indev "$ISO" -extract /EFI "$WORK/EFI" >/dev/null 2>&1 || true
 [ -s "$WORK/boot/vmlinuz" ] && [ -s "$WORK/boot/initrd-inst.img" ] && [ -s "$WORK/marta/floor.raw.gz" ] || { echo "ISO lacks /boot or /marta payload"; exit 1; }
 
 NEED_KB=$(du -sk "$WORK/boot" "$WORK/marta" | awk '{s+=$1} END {print s}')
@@ -82,8 +83,14 @@ grub-install --target=x86_64-efi \
   --boot-directory="$MNT/boot" \
   --removable --no-nvram \
   --modules="part_gpt fat search search_fs_uuid linux normal configfile echo"
-mkdir -p "$MNT/EFI/BOOT"
-cp "$MNT/boot/grub/grub.cfg" "$MNT/EFI/BOOT/grub.cfg"
+if [ -d "$WORK/EFI/marta" ]; then
+  rm -rf "$MNT/EFI"
+  cp -a "$WORK/EFI" "$MNT/EFI"
+  echo "Secure Boot USB layout copied from ISO"
+else
+  mkdir -p "$MNT/EFI/BOOT"
+  cp "$MNT/boot/grub/grub.cfg" "$MNT/EFI/BOOT/grub.cfg"
+fi
 sync
 umount "$MNT"
 MOUNTED=""

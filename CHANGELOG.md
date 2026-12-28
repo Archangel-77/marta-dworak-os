@@ -42,6 +42,14 @@ CLI or image layout, and breaking changes are called out in release notes.
   confirmation, overdue automatic rollback, manual rollback and QEMU
   failed-slot injection; benchmark baseline save/check with CI regression gate;
   expanded encryption key-handling and recovery documentation.
+- Secure Boot signing: custom-key signed UKI, shim+MOK path with MOK-signed
+  UKI second stage, `both` media layout, `scripts/sb-keys.sh`,
+  `scripts/sb-lib.sh`; verified installer and floor boot under OVMF Secure
+  Boot (q35 + SMM).
+- TPM 2.0-bound LUKS2 encrypted `/var/lib/marta` state: `marta tpm
+  status|encrypt|unlock`, crypttab/fstab boot unlock with recovery keyslot,
+  doctor checks, TPM kernel/initramfs modules; verified with QEMU swtpm
+  encryption + reboot auto-unlock persistence.
 
 ## [0.1.0] - 2026-12-28
 
