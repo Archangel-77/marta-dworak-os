@@ -13,6 +13,7 @@ marta — speak to the OS.
   marta revert     undo the last transaction
   marta log        show the journal tail
   marta upgrade    apply a new floor image as a transaction
+  marta uninstall  remove the OS data and floor images
   marta why        explain the last decision
 ";
 
@@ -26,6 +27,7 @@ fn main() -> ExitCode {
         Some("revert") => { revert(); ExitCode::SUCCESS }
         Some("log") => { log(&args[1..]); ExitCode::SUCCESS }
         Some("upgrade") => { upgrade(&args[1..]); ExitCode::SUCCESS }
+        Some("uninstall") => { uninstall(); ExitCode::SUCCESS }
         Some("why") => { why(); ExitCode::SUCCESS }
         Some(other) => { eprintln!("marta: unknown command '{other}'\n\n{USAGE}"); ExitCode::FAILURE }
     }
@@ -39,7 +41,7 @@ fn talk() {
     let resolver = marta_dworak_tx::resolver::Resolver::new("qwen2.5:7b-instruct-q4_K_M");
     let mut txl = marta_dworak_tx::TxLayer::new(&r, r.join("journal.json")).load();
     let gate = std::sync::Arc::new(marta_dworak_tx::gate::Gate::new());
-    println!("marta: speak. (ctrl-d to end)");
+    println!("Marta Dworak: I am the OS. Speak. (ctrl-d to end)");
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let utterance = match line { Ok(l) if !l.trim().is_empty() => l, _ => break };
@@ -121,28 +123,39 @@ fn log(args: &[String]) {
 }
 
 fn upgrade(args: &[String]) {
-    let img = args.first().cloned().unwrap_or_else(|| "/opt/marta/floor.raw".into());
-    // Versioned image: keep the current one, apply the new as a transaction.
-    let cur = "/opt/marta/floor.raw";
-    let prev = "/opt/marta/floor.prev.raw";
     let r = root();
+    let cur = r.join("floor.raw");
+    let prev = r.join("floor.prev.raw");
+    let img = args.first().cloned().unwrap_or_else(|| cur.to_string_lossy().into_owned());
+    // Versioned image: keep the current one, apply the new as a transaction.
     let mut txl = marta_dworak_tx::TxLayer::new(&r, r.join("journal.json")).load();
-    if std::path::Path::new(cur).exists() {
-        let _ = std::fs::rename(cur, prev);
+    if cur.exists() {
+        let _ = std::fs::rename(&cur, &prev);
     }
     if std::path::Path::new(&img).exists() {
-        let _ = std::fs::rename(&img, cur);
+        let _ = std::fs::rename(&img, &cur);
         // Record the upgrade as a transaction in the journal.
         let tx = marta_dworak_tx::Transaction::new(
             format!("upgrade: {img}"), vec![], vec![], None, "marta:upgrade".to_string());
         match txl.apply(&tx) {
-            marta_dworak_tx::Outcome::Applied => println!("upgrade: {img} applied; previous kept at {prev}"),
+            marta_dworak_tx::Outcome::Applied => println!("upgrade: {img} applied; previous kept at {}", prev.display()),
             other => println!("upgrade: {other:?}"),
         }
     } else {
-        let _ = std::fs::rename(prev, cur);
+        let _ = std::fs::rename(&prev, &cur);
         println!("upgrade: {img} missing; rolled back to previous");
     }
+}
+
+fn uninstall() {
+    // Remove the OS data root and the floor images it holds.
+    let r = root();
+    let mut removed = 0;
+    for f in ["floor.raw", "floor.prev.raw", "wizard.conf", "journal.json"] {
+        let p = r.join(f);
+        if p.exists() { let _ = std::fs::remove_file(&p); removed += 1; }
+    }
+    println!("uninstall: removed {removed} file(s) from {}", r.display());
 }
 
 fn why() {

@@ -16,19 +16,23 @@ MBR=/usr/lib/ISO9660/isohdpfx.bin
 mkdir -p /tmp/marta-iso/boot
 cp /opt/marta/floor/boot/vmlinuz /tmp/marta-iso/boot/vmlinuz
 cp /opt/marta/floor/boot/initrd.img-$KVER /tmp/marta-iso/boot/initrd.img
+# El Torito no-emul-boot loads the kernel as the boot image; pass root= and
+# console= on the kernel command line via a boot entry.
+mkdir -p /tmp/marta-iso/boot/grub
+cp /usr/lib/grub/i386-pc/boot_hybrid.img /tmp/marta-iso/boot/grub.img
+cat > /tmp/marta-iso/boot/grub/grub.cfg <<EOF
+set timeout=0
+set default=0
+menuentry "Marta Dworak" {
+  linux /boot/vmlinuz root=/dev/vda rw console=ttyS0 console=tty1 panic=-1
+  initrd /boot/initrd.img
+}
+EOF
+# The floor rootfs is the raw image; attach it as a virtio drive at boot so
+# root=/dev/vda resolves. For QEMU test, pass -drive for floor.raw.
 
-if [ -n "$MBR" ]; then
-  xorriso -as mkisofs \
-    -b boot/vmlinuz -c boot/boot.cat \
-    -no-emul-boot -boot-load-size 4 -boot-info-table \
-    -isohybrid-mbr "$MBR" \
-    -o "$OUT" /tmp/marta-iso
-else
-  # No MBR template: plain El Torito, no isohybrid.
-  xorriso -as mkisofs \
-    -b boot/vmlinuz -c boot/boot.cat \
-    -no-emul-boot -boot-load-size 4 -boot-info-table \
-    -o "$OUT" /tmp/marta-iso
-fi
+# grub-mkrescue builds a correct El Torito ISO in one step.
+command -v grub-mkrescue >/dev/null || { echo "install grub-pc-bin xorriso"; exit 1; }
+grub-mkrescue -o "$OUT" /tmp/marta-iso 2>/dev/null
 
 echo "ISO at $OUT — write to USB: sudo dd if=$OUT of=/dev/sdX bs=4M status=progress conv=fsync"
