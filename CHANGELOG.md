@@ -56,6 +56,14 @@ CLI or image layout, and breaking changes are called out in release notes.
   `marta-verify-release` signature enforcement, scheduled self-hosted QEMU and
   ARM64/RISC-V CI workflows, arch builder fixes, and expanded benchmark metrics.
 
+### Fixed
+- Installer keyboard on bare metal: the BusyBox installer initrd now loads the
+  USB HID stack (`usbhid`, `hid`, `hid_generic`) and xHCI/EHCI/OHCI/UHCI host
+  controllers plus AHCI/NVMe/USB-storage modules before showing the disk list.
+  Verified in QEMU with Secure Boot and a QEMU xHCI USB keyboard: typing `1`
+  selects the disk and `n` aborts without writing. Optional `marta.debug=1`
+  prints loaded modules/input devices to ttyS0.
+
 ### Changed
 - Dedicated the OS with the message "Thank you for showing me how to walk
   again, on the path to the mountain..." in README, PERSONA, login issue/MOTD,

@@ -63,9 +63,17 @@ mount -t devtmpfs dev /dev || echo "dev mount failed"
 exec 1>/dev/console 2>&1
 echo "Marta Dworak installer"
 echo "Thank you for showing me how to walk again, on the path to the mountain..."
-for m in virtio_blk ahci ata_piix ata_generic libata scsi_mod sd_mod nvme usb_storage xhci_pci ehci_pci sr_mod cdrom isofs vfat fat nls_ascii nls_cp437 nls_iso8859_1 nls_utf8; do
+# Storage + display + input/USB HID so the console keyboard works on bare metal
+# (xHCI/EHCI/OHCI/UHCI controllers, USB HID keyboards/mice, PS/2 fallbacks).
+for m in virtio_blk virtio_pci ahci ata_piix ata_generic libata scsi_mod sd_mod nvme usb_storage usb-storage uas xhci_hcd xhci-hcd xhci_pci xhci-pci ehci_hcd ehci-hcd ehci_pci ehci-pci ohci_hcd ohci-hcd ohci_pci ohci-pci uhci_hcd uhci-hcd usbcore usb_common usbhid hid hid_generic hid-generic sr_mod cdrom isofs vfat fat nls_ascii nls_cp437 nls_iso8859_1 nls_utf8; do
   modprobe -q "$m" 2>/dev/null || true
 done
+if grep -q 'marta.debug=1' /proc/cmdline 2>/dev/null && [ -w /dev/ttyS0 ]; then
+  echo "== marta installer debug: loaded modules ==" > /dev/ttyS0
+  cat /proc/modules > /dev/ttyS0 2>/dev/null || true
+  echo "== input devices ==" > /dev/ttyS0
+  ls -l /sys/class/input > /dev/ttyS0 2>/dev/null || true
+fi
 sleep 5
 SRC=""
 SRC_DEV=""
