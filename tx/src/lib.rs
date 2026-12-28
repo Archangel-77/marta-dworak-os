@@ -21,6 +21,7 @@ pub mod journal;
 pub mod mode;
 pub mod persist;
 pub mod resolver;
+pub mod slots;
 pub mod variance;
 
 /// One file operation inside a transaction.
@@ -411,6 +412,8 @@ impl TxLayer {
                 if let Some(m) = mode {
                     fs::set_permissions(full, fs::Permissions::from_mode(*m))
                         .map_err(|e| e.to_string())?;
+                } else if full.components().any(|c| c.as_os_str() == ".marta") {
+                    let _ = fs::set_permissions(full, fs::Permissions::from_mode(0o600));
                 }
                 Ok(())
             }

@@ -40,6 +40,7 @@ qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/bios.qcow2"
   printf 'echo "write the word hello into note.txt" | marta\n'; nap 35
   printf 'echo NOTE=$(cat /var/lib/marta/note.txt 2>/dev/null)\n'; nap 1
   printf 'echo TAMPER > /var/lib/marta/note.txt; marta-watchdog /var/lib/marta; echo NOTE2=$(cat /var/lib/marta/note.txt 2>/dev/null)\n'; nap 3
+  printf 'mkdir -p /var/lib/marta/slots; echo old > /var/lib/marta/slots/slot-a.raw; echo new > /var/lib/marta/slots/slot-b.raw; echo eyJhY3RpdmUiOiJhIiwicGVuZGluZyI6ImIiLCJwcmV2aW91cyI6ImEiLCJwZW5kaW5nX2Jvb3RfaWQiOiJvbGQtYm9vdCIsInBlbmRpbmdfc2luY2UiOjAsImdyYWNlX3NlY3MiOjEsInN0YXR1cyI6InBlbmRpbmcifQ== | base64 -d > /var/lib/marta/upgrade.json; marta-watchdog /var/lib/marta; echo SLOT=$(cat /var/lib/marta/floor.raw)\n'; nap 3
   printf 'systemctl stop ollama\n'; nap 2
   printf 'echo "write bye" | marta\n'; nap 2
   printf 'echo QUEUE_BEGIN; cat /var/lib/marta/queue.jsonl; echo QUEUE_END\n'; nap 1
@@ -60,6 +61,8 @@ check "$WORK/bios.log" "0 fail" "marta-doctor: 0 failures"
 check "$WORK/bios.log" "NOTE=hello" "model resolution wrote note.txt"
 check "$WORK/bios.log" "reconciled" "failure injection: watchdog reverted tampered file"
 check "$WORK/bios.log" "NOTE2=hello" "failure injection: journal truth restored"
+check "$WORK/bios.log" "upgrade rolled back" "failed-slot: watchdog rolled back overdue upgrade"
+check "$WORK/bios.log" "SLOT=old" "failed-slot: previous floor image restored"
 check "$WORK/bios.log" "queued that for when it returns" "model absent: utterance queued"
 check "$WORK/bios.log" "QUEUE_END" "queue file readable"
 

@@ -28,7 +28,8 @@ All commands honor `MARTA_ROOT` (default `/var/lib/marta`) and `MARTA_USER`
 | `marta export <file>` | export journal as JSON array |
 | `marta import <file>` | validate JSON array (increasing seq, 64-hex digests) and atomically install as JSONL |
 | `marta prune <n>` | keep newest `n` entries (default 100); pruned entries can no longer be reverted |
-| `marta upgrade <image>` | switch floor image, keeping `floor.prev.raw` for rollback |
+| `marta upgrade <image>` | stage A/B versioned image stash, keeping previous slot and `floor.prev.raw`; health confirms after reboot (`MARTA_UPGRADE_GRACE_SECS`, default 120) |
+| `marta upgrade --status` / `--confirm` / `--rollback` | inspect slot state, confirm new slot, or manually restore previous slot image |
 | `marta uninstall` | remove OS data/journal files under root |
 | `marta why` | provenance and outcome of last decision |
 

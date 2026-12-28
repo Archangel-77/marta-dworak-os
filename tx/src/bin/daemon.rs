@@ -6,7 +6,7 @@
 
 use marta_dworak_tx::gate::Gate;
 use marta_dworak_tx::ipc::{socket_path, Request, Response};
-use marta_dworak_tx::journal::PersonJournals;
+use marta_dworak_tx::journal::{self, PersonJournals};
 use marta_dworak_tx::mode::Mode;
 use marta_dworak_tx::persist::Persist;
 use marta_dworak_tx::resolver::{effective_mode, find_match};
@@ -23,6 +23,7 @@ use std::time::{Duration, Instant};
 
 struct Control {
     root: PathBuf,
+    person: String,
     txl: TxLayer,
     gate: Arc<Gate>,
     persist: Persist,
@@ -30,6 +31,21 @@ struct Control {
 }
 
 impl Control {
+    fn ensure_person(&mut self, person: &str) {
+        let p = journal::sanitize_person(person);
+        if p == self.person {
+            return;
+        }
+        self.person = p.clone();
+        let jp = PersonJournals::new(&self.root).path_for(&p);
+        self.txl = TxLayer::new(&self.root, &jp).load();
+        self.persist = Persist::load_for(&self.root, &p);
+    }
+
+    fn queue_path(&self) -> PathBuf {
+        journal::queue_path(&self.root, &self.person)
+    }
+
     fn journal_context(&self) -> String {
         let entries = self.txl.list();
         let start = entries.len().saturating_sub(20);
@@ -46,14 +62,14 @@ impl Control {
     }
 
     fn queue_utterance(&self, utterance: &str) {
-        let qp = self.root.join("queue.jsonl");
+        let qp = self.queue_path();
         if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(qp) {
             let _ = writeln!(f, "{}", utterance.trim());
         }
     }
 
     fn cancel_queue(&self) -> usize {
-        let qp = self.root.join("queue.jsonl");
+        let qp = self.queue_path();
         let n = fs::read_to_string(&qp)
             .unwrap_or_default()
             .lines()
@@ -126,7 +142,7 @@ impl Control {
                 let tx = self.persist.bind(name.clone(), value);
                 match self.txl.apply(&tx) {
                     Outcome::Applied => {
-                        self.persist.save(self.root.join("persist.json"));
+                        self.persist.save_for(&self.root, &self.person);
                         say!("done - bound {name}");
                     }
                     other => say!("I refused: {other:?}"),
@@ -146,7 +162,7 @@ impl Control {
                 let tx = self.persist.assert(rule.clone());
                 match self.txl.apply(&tx) {
                     Outcome::Applied => {
-                        self.persist.save(self.root.join("persist.json"));
+                        self.persist.save_for(&self.root, &self.person);
                         say!("done - asserted {rule}");
                     }
                     other => say!("I refused: {other:?}"),
@@ -182,8 +198,31 @@ impl Control {
         (true, out)
     }
 
+    fn replay_queues(&mut self) {
+        let mut persons = vec![self.person.clone()];
+        if let Ok(rd) = fs::read_dir(&self.root) {
+            for e in rd.flatten() {
+                let name = e.file_name().to_string_lossy().to_string();
+                if name == "queue.jsonl" {
+                    persons.push("marta".into());
+                } else if let Some(p) = name
+                    .strip_prefix("queue-")
+                    .and_then(|n| n.strip_suffix(".jsonl"))
+                {
+                    persons.push(p.to_string());
+                }
+            }
+        }
+        persons.sort();
+        persons.dedup();
+        for p in persons {
+            self.ensure_person(&p);
+            self.replay_queue();
+        }
+    }
+
     fn replay_queue(&mut self) {
-        let queue_path = self.root.join("queue.jsonl");
+        let queue_path = self.queue_path();
         let queued: Vec<String> = fs::read_to_string(&queue_path)
             .unwrap_or_default()
             .lines()
@@ -231,7 +270,10 @@ fn handle_connection(mut stream: UnixStream, ctx: &mut Control) {
         return;
     }
     let resp = match serde_json::from_str::<Request>(line.trim()) {
-        Ok(Request::Utterance { utterance }) => {
+        Ok(Request::Utterance { utterance, person }) => {
+            if let Some(p) = person {
+                ctx.ensure_person(&p);
+            }
             let trimmed = utterance.trim();
             if trimmed.is_empty() {
                 Response {
@@ -257,7 +299,10 @@ fn handle_connection(mut stream: UnixStream, ctx: &mut Control) {
                 }
             }
         }
-        Ok(Request::Cancel) => {
+        Ok(Request::Cancel { person }) => {
+            if let Some(p) = person {
+                ctx.ensure_person(&p);
+            }
             let n = ctx.cancel_queue();
             Response {
                 ok: true,
@@ -300,12 +345,13 @@ fn main() {
         println!("marta: full model not local; using reduced model (run: marta model full)");
     }
 
-    let jp = PersonJournals::default_path(&root);
+    let person = PersonJournals::default_person(&root);
+    let jp = PersonJournals::new(&root).path_for(&person);
     let mut txl = TxLayer::new(&root, &jp).load();
     if let Some(w) = txl.journal_warning() {
         eprintln!("journal: {w}");
     }
-    let persist = Persist::load(root.join("persist.json"));
+    let persist = Persist::load_for(&root, &person);
     if once.is_none() {
         let _ = txl.reconcile();
         for tx in persist.replay() {
@@ -315,6 +361,7 @@ fn main() {
 
     let mut ctx = Control {
         root: root.clone(),
+        person,
         txl,
         gate: Arc::new(Gate::new()),
         persist,
@@ -355,7 +402,7 @@ fn main() {
             }
         }
         if last_replay.elapsed() >= Duration::from_secs(2) {
-            ctx.replay_queue();
+            ctx.replay_queues();
             last_replay = Instant::now();
         }
         thread::sleep(Duration::from_millis(200));

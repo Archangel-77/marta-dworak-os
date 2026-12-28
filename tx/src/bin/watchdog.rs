@@ -63,9 +63,21 @@ fn main() -> ExitCode {
             }
         }
     }
+    if let Some(msg) = marta_dworak_tx::slots::rollback_if_needed(
+        &root,
+        marta_dworak_tx::slots::now_secs(),
+        &marta_dworak_tx::slots::boot_id(),
+    ) {
+        println!("upgrade: {msg}");
+    }
     if health {
         let online = marta_dworak_tx::ipc::daemon_online(&root);
         if code == ExitCode::SUCCESS && online {
+            if let Some(msg) =
+                marta_dworak_tx::slots::confirm_health(&root, &marta_dworak_tx::slots::boot_id())
+            {
+                println!("upgrade: {msg}");
+            }
             let _ = std::fs::write(&marker, format!("healthy pid={}\n", std::process::id()));
             println!("health: declared healthy ({})", marker.display());
         } else {

@@ -30,11 +30,16 @@ jobs:
         run: cd tx && cargo run --quiet --bin harness
       - name: Release build
         run: cd tx && cargo build --release
-      - name: Benchmark smoke
+      - name: Benchmark smoke and baseline check
         run: |
-          mkdir -p /tmp/marta-bench
-          mkdir -p /tmp/marta-bench-root
-          MARTA_ROOT=/tmp/marta-bench-root ./scripts/benchmark.sh | tee /tmp/marta-bench/benchmark.txt
+          mkdir -p /tmp/marta-bench /tmp/marta-bench-root
+          MARTA_ROOT=/tmp/marta-bench-root ./scripts/benchmark.sh \
+            --save-baseline /tmp/marta-bench/benchmark.txt > /tmp/marta-bench/output.txt
+          cat /tmp/marta-bench/output.txt
+          if [ -f docs/performance-baseline.txt ]; then
+            MARTA_ROOT=/tmp/marta-bench-root ./scripts/benchmark.sh \
+              --check docs/performance-baseline.txt
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: benchmark-smoke

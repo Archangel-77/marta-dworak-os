@@ -37,6 +37,11 @@ CLI or image layout, and breaking changes are called out in release notes.
   and non-root login-name mapping for per-person journals; systemd hardening
   for ollama/daemon; cargo-audit CI job; deterministic path-normalization
   property smoke test; optional local push-to-talk voice script and docs.
+- Full per-user isolation for bind/assert state, queues, transcripts, and
+  daemon IPC sessions; A/B versioned floor-image stash with pending health
+  confirmation, overdue automatic rollback, manual rollback and QEMU
+  failed-slot injection; benchmark baseline save/check with CI regression gate;
+  expanded encryption key-handling and recovery documentation.
 
 ## [0.1.0] - 2026-12-28
 

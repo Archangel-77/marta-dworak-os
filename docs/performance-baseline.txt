@@ -1,0 +1,9 @@
+metric:uptime_s=176.60
+metric:mem_available_kb=7495592
+metric:status_ms=70
+metric:verify_ms=9
+metric:doctor_ms=155
+metric:transaction_ms=11
+metric:ollama_list_ms=29
+metric:journal_bytes=0
+metric:queue_depth=0

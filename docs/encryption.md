@@ -26,3 +26,26 @@ JSON/JSONL today. Options under evaluation:
 
 Roadmap acceptance requires a tested key-handling and recovery path before this
 moves out of documentation.
+
+## Key handling and recovery path (manual LUKS procedure)
+
+- Generate a strong passphrase plus a second LUKS key slot for a recovery
+  passphrase; store the recovery passphrase offline (not on the machine or in
+  the image).
+- Run `cryptsetup luksDump` and record only non-secret header metadata; never
+  copy the master key or passphrase into `/var/lib/marta`, logs, or transcripts.
+- Test recovery before trusting the disk: boot from live media, unlock with the
+  recovery key slot, verify the floor mounts read-only, then reboot normally.
+- Keep regular journal/config exports (`marta export`, `marta transcript
+  export`) on encrypted removable media; remember journals may contain file
+  paths and intent text.
+- If a key is lost, the data is unrecoverable; the supported recovery is
+  reinstall from signed/checksummed media and restore exports.
+
+## Image hygiene
+
+Builders do not embed passphrases, tokens, API keys, or host SSH keys; the
+bundled model is local and the ollama endpoint binds to loopback. Verify a
+release with `sha256sum -c SHA256SUMS` (and optional GPG signature) before
+flashing. This document is the accepted opt-in path until automated LUKS
+integration is implemented (tracked under roadmap 5.4).

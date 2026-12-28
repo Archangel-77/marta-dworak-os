@@ -42,6 +42,13 @@ Rust is expected at `/root/.cargo/bin`; `build-floor.sh` runs `cargo build
 4. For the optional full model on an offline target: copy the GGUF to USB and
    run `MARTA_MODEL_SHA256=<hex> marta model import /path/model.gguf`.
 
+## Performance baseline
+
+`./scripts/benchmark.sh --save-baseline docs/performance-baseline.txt` records
+local metrics; `--check docs/performance-baseline.txt` fails on regressions
+beyond `MARTA_BENCH_FACTOR` (default 3) + `MARTA_BENCH_SLACK_MS` (default 250).
+CI runs the same check against the committed baseline and uploads the report.
+
 ## CI and release workflow
 
 - `.github/workflows/ci.yml`: format, clippy, tests, no-model harness, release

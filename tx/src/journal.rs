@@ -60,7 +60,8 @@ impl PersonJournals {
 
     /// The journal file for a person. Created on first use.
     pub fn path_for(&self, person: &str) -> PathBuf {
-        self.dir.join(format!("{person}.journal.json"))
+        self.dir
+            .join(format!("{}.journal.json", sanitize_person(person)))
     }
 
     /// Load a person's journal, or an empty one.
@@ -89,7 +90,34 @@ impl PersonJournals {
     }
 }
 
-fn sanitize_person(name: &str) -> String {
+pub fn queue_path(root: impl AsRef<Path>, person: &str) -> PathBuf {
+    let p = sanitize_person(person);
+    if p == "marta" {
+        root.as_ref().join("queue.jsonl")
+    } else {
+        root.as_ref().join(format!("queue-{p}.jsonl"))
+    }
+}
+
+pub fn session_path(root: impl AsRef<Path>, person: &str) -> PathBuf {
+    let p = sanitize_person(person);
+    if p == "marta" {
+        root.as_ref().join("session.log")
+    } else {
+        root.as_ref().join(format!("session-{p}.log"))
+    }
+}
+
+pub fn persist_path(root: impl AsRef<Path>, person: &str) -> PathBuf {
+    let p = sanitize_person(person);
+    if p == "marta" {
+        root.as_ref().join("persist.json")
+    } else {
+        root.as_ref().join(format!("persist-{p}.json"))
+    }
+}
+
+pub fn sanitize_person(name: &str) -> String {
     let cleaned: String = name
         .chars()
         .map(|c| {

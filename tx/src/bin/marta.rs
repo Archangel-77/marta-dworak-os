@@ -2,7 +2,7 @@
 // Subcommands: wizard, help, mode, revert, log, upgrade, uninstall, why.
 use marta_dworak_tx::gate::Gate;
 use marta_dworak_tx::ipc::{self, Request};
-use marta_dworak_tx::journal::PersonJournals;
+use marta_dworak_tx::journal::{self, PersonJournals};
 use marta_dworak_tx::mode::Mode;
 use marta_dworak_tx::persist::Persist;
 use marta_dworak_tx::resolver::{effective_mode, find_match};
@@ -153,7 +153,8 @@ fn main() -> ExitCode {
 }
 
 fn queue_utterance(root: &std::path::Path, utterance: &str) {
-    let qp = root.join("queue.jsonl");
+    let person = PersonJournals::default_person(root);
+    let qp = journal::queue_path(root, &person);
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(qp) {
         let _ = writeln!(f, "{utterance}");
     }
@@ -183,7 +184,8 @@ fn talk() {
         eprintln!("journal: {w}");
     }
     let gate = Gate::new();
-    let mut persist = Persist::load(r.join("persist.json"));
+    let active = PersonJournals::default_person(&r);
+    let mut persist = Persist::load_for(&r, &active);
     let mut variance = VarianceLog::load(r.join("variance.json"));
     let requested = Mode::boot_mode(&r);
     let (announced, _) = effective_mode(&r);
@@ -203,10 +205,12 @@ fn talk() {
             Some(Ok(_)) => continue,
             _ => break,
         };
+        let person = PersonJournals::default_person(&r);
         if let Some(resp) = ipc::send(
             &r,
             &Request::Utterance {
                 utterance: utterance.clone(),
+                person: Some(person),
             },
         ) {
             if !resp.message.is_empty() {
@@ -270,7 +274,7 @@ fn talk() {
                 let tx = persist.bind(name.clone(), p.content.clone().unwrap_or_default());
                 match txl.apply(&tx) {
                     Outcome::Applied => {
-                        persist.save(r.join("persist.json"));
+                        persist.save_for(&r, &active);
                         println!("done — bound {name}");
                     }
                     other => println!("I refused: {other:?}"),
@@ -290,7 +294,7 @@ fn talk() {
                 let tx = persist.assert(rule.clone());
                 match txl.apply(&tx) {
                     Outcome::Applied => {
-                        persist.save(r.join("persist.json"));
+                        persist.save_for(&r, &active);
                         println!("done — asserted {rule}");
                     }
                     other => println!("I refused: {other:?}"),
@@ -624,7 +628,8 @@ fn append_session(root: &Path, utterance: &str, reply: &str) {
     if env::var("MARTA_TRANSCRIPT").ok().as_deref() == Some("0") {
         return;
     }
-    let path = root.join("session.log");
+    let person = PersonJournals::default_person(root);
+    let path = journal::session_path(root, &person);
     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&path) {
         let _ = writeln!(
             f,
@@ -639,10 +644,16 @@ fn append_session(root: &Path, utterance: &str, reply: &str) {
 
 fn cancel() {
     let r = root();
-    match ipc::send(&r, &Request::Cancel) {
+    let person = PersonJournals::default_person(&r);
+    match ipc::send(
+        &r,
+        &Request::Cancel {
+            person: Some(person.clone()),
+        },
+    ) {
         Some(resp) => println!("{}", resp.message),
         None => {
-            let qp = r.join("queue.jsonl");
+            let qp = journal::queue_path(&r, &person);
             let n = fs::read_to_string(&qp)
                 .unwrap_or_default()
                 .lines()
@@ -682,7 +693,8 @@ fn redact(text: &str) -> String {
 
 fn transcript_cmd(args: &[String]) {
     let r = root();
-    let path = r.join("session.log");
+    let person = PersonJournals::default_person(&r);
+    let path = journal::session_path(&r, &person);
     match args.first().map(|s| s.as_str()) {
         None | Some("show") => {
             let n = args
@@ -730,12 +742,13 @@ fn status() {
     let (effective, resolver) = effective_mode(&r);
     let jp = PersonJournals::default_path(&r);
     let txl = TxLayer::new(&r, &jp).load();
-    let queue = fs::read_to_string(r.join("queue.jsonl"))
+    let person = PersonJournals::default_person(&r);
+    let queue = fs::read_to_string(journal::queue_path(&r, &person))
         .unwrap_or_default()
         .lines()
         .filter(|l| !l.trim().is_empty())
         .count();
-    println!("person: {}", PersonJournals::default_person(&r));
+    println!("person: {person}");
     println!("requested mode: {requested:?}");
     println!("effective mode: {effective:?}");
     println!(
@@ -798,8 +811,8 @@ fn load_tx() -> (PathBuf, PathBuf, TxLayer) {
 
 fn bind_cmd(args: &[String]) {
     let r = root();
-    let pp = r.join("persist.json");
-    let mut p = Persist::load(&pp);
+    let person = PersonJournals::default_person(&r);
+    let mut p = Persist::load_for(&r, &person);
     match args.first().map(|s| s.as_str()) {
         None | Some("list") => {
             if p.bindings.is_empty() {
@@ -832,7 +845,7 @@ fn bind_cmd(args: &[String]) {
             let tx = p.bind(name, value.clone());
             match txl.apply(&tx) {
                 Outcome::Applied => {
-                    p.save(&pp);
+                    p.save_for(&r, &person);
                     println!("bind: {name} = {value}");
                 }
                 other => println!("bind refused: {other:?}"),
@@ -845,7 +858,7 @@ fn bind_cmd(args: &[String]) {
                     let (_, _, mut txl) = load_tx();
                     match txl.apply(&tx) {
                         Outcome::Applied => {
-                            p.save(&pp);
+                            p.save_for(&r, &person);
                             println!("bind: removed {name}");
                         }
                         other => println!("bind refused: {other:?}"),
@@ -873,8 +886,8 @@ fn eval_rule(root: &Path, rule: &str) -> Option<bool> {
 
 fn assert_cmd(args: &[String]) {
     let r = root();
-    let pp = r.join("persist.json");
-    let mut p = Persist::load(&pp);
+    let person = PersonJournals::default_person(&r);
+    let mut p = Persist::load_for(&r, &person);
     match args.first().map(|s| s.as_str()) {
         None | Some("list") => {
             if p.assertions.is_empty() {
@@ -895,7 +908,7 @@ fn assert_cmd(args: &[String]) {
             let tx = p.assert(rule.clone());
             match txl.apply(&tx) {
                 Outcome::Applied => {
-                    p.save(&pp);
+                    p.save_for(&r, &person);
                     println!("assert: added {rule}");
                 }
                 other => println!("assert refused: {other:?}"),
@@ -911,7 +924,7 @@ fn assert_cmd(args: &[String]) {
                     let (_, _, mut txl) = load_tx();
                     match txl.apply(&tx) {
                         Outcome::Applied => {
-                            p.save(&pp);
+                            p.save_for(&r, &person);
                             println!("assert: removed #{idx}");
                         }
                         other => println!("assert refused: {other:?}"),
@@ -1196,36 +1209,55 @@ fn log(args: &[String]) {
 
 fn upgrade(args: &[String]) {
     let r = root();
-    let cur = r.join("floor.raw");
-    let prev = r.join("floor.prev.raw");
-    let img = args
-        .first()
-        .cloned()
-        .unwrap_or_else(|| cur.to_string_lossy().into_owned());
-    let jp = PersonJournals::default_path(&r);
-    let mut txl = TxLayer::new(&r, &jp).load();
-    if cur.exists() {
-        let _ = fs::rename(&cur, &prev);
-    }
-    if std::path::Path::new(&img).exists() {
-        let _ = fs::rename(&img, &cur);
-        let tx = marta_dworak_tx::Transaction::new(
-            format!("upgrade: {img}"),
-            vec![],
-            vec![],
-            None,
-            "marta:upgrade".to_string(),
-        );
-        match txl.apply(&tx) {
-            Outcome::Applied => println!(
-                "upgrade: {img} applied; previous kept at {}",
-                prev.display()
+    match args.first().map(|s| s.as_str()) {
+        Some("--status") => match marta_dworak_tx::slots::load_state(&r) {
+            Some(s) => println!(
+                "upgrade: status={} active={:?} pending={:?} previous={:?} grace={}s",
+                s.status,
+                s.active,
+                s.pending,
+                s.previous,
+                s.grace_secs.unwrap_or(120)
             ),
-            other => println!("upgrade: {other:?}"),
+            None => println!("upgrade: no upgrade state"),
+        },
+        Some("--rollback") => match marta_dworak_tx::slots::manual_rollback(&r) {
+            Ok(msg) => println!("upgrade: {msg}"),
+            Err(e) => eprintln!("marta upgrade: {e}"),
+        },
+        Some("--confirm") => {
+            let msg =
+                marta_dworak_tx::slots::confirm_health(&r, &marta_dworak_tx::slots::boot_id());
+            match msg {
+                Some(m) => println!("upgrade: {m}"),
+                None => println!("upgrade: nothing to confirm (or new slot not booted yet)"),
+            }
         }
-    } else {
-        let _ = fs::rename(&prev, &cur);
-        println!("upgrade: {img} missing; rolled back to previous");
+        Some(img) => {
+            let grace = env::var("MARTA_UPGRADE_GRACE_SECS")
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(120);
+            match marta_dworak_tx::slots::stage_upgrade(&r, Path::new(img), grace) {
+                Ok(msg) => {
+                    let jp = PersonJournals::default_path(&r);
+                    let mut txl = TxLayer::new(&r, &jp).load();
+                    let tx = marta_dworak_tx::Transaction::new(
+                        format!("upgrade: {img}"),
+                        vec![],
+                        vec![],
+                        None,
+                        "marta:upgrade".to_string(),
+                    );
+                    match txl.apply(&tx) {
+                        Outcome::Applied => println!("upgrade: {msg}"),
+                        other => println!("upgrade: staged but journal says {other:?}"),
+                    }
+                }
+                Err(e) => eprintln!("marta upgrade: {e}"),
+            }
+        }
+        None => eprintln!("usage: marta upgrade <image> | --status | --confirm | --rollback"),
     }
 }
 
@@ -1240,6 +1272,7 @@ fn uninstall() {
         "variance.json",
         "queue.jsonl",
         "journal.json",
+        "upgrade.json",
     ] {
         let p = r.join(f);
         if p.exists() {
@@ -1247,14 +1280,23 @@ fn uninstall() {
             removed += 1;
         }
     }
+    if fs::remove_dir_all(r.join("slots")).is_ok() {
+        removed += 1;
+    }
     if let Ok(rd) = fs::read_dir(&r) {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if name.ends_with(".journal.json") && fs::remove_file(e.path()).is_ok() {
+            let user_state = name.ends_with(".journal.json")
+                || name.starts_with("persist-")
+                || name.starts_with("queue-")
+                || name.starts_with("session-")
+                || name == "session.log";
+            if user_state && fs::remove_file(e.path()).is_ok() {
                 removed += 1;
             }
         }
     }
+    let _ = fs::remove_dir_all(r.join(".marta"));
     println!("uninstall: removed {removed} file(s) from {}", r.display());
 }
 

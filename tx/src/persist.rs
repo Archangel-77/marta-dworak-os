@@ -29,6 +29,8 @@ pub struct Assertion {
 pub struct Persist {
     pub bindings: Vec<Binding>,
     pub assertions: Vec<Assertion>,
+    #[serde(skip)]
+    pub scope: String,
 }
 
 impl Persist {
@@ -37,6 +39,28 @@ impl Persist {
             .ok()
             .and_then(|d| serde_json::from_str(&d).ok())
             .unwrap_or_default()
+    }
+
+    pub fn load_for(root: impl AsRef<Path>, person: &str) -> Self {
+        let p = crate::journal::sanitize_person(person);
+        let mut persist = Self::load(crate::journal::persist_path(root, &p));
+        if p != "marta" {
+            persist.scope = p;
+        }
+        persist
+    }
+
+    pub fn save_for(&self, root: impl AsRef<Path>, person: &str) {
+        let p = crate::journal::sanitize_person(person);
+        self.save(crate::journal::persist_path(root, &p));
+    }
+
+    fn dir(&self) -> PathBuf {
+        if self.scope.is_empty() {
+            PathBuf::from(".marta")
+        } else {
+            PathBuf::from(".marta").join(&self.scope)
+        }
     }
 
     pub fn save(&self, path: impl AsRef<Path>) {
@@ -60,7 +84,7 @@ impl Persist {
             format!("bind {name}"),
             vec![],
             vec![Op::Write {
-                path: PathBuf::from(".marta").join(format!("{name}.bind")),
+                path: self.dir().join(format!("{name}.bind")),
                 content: value.into_bytes(),
             }],
             None,
@@ -83,7 +107,7 @@ impl Persist {
             format!("assert {rule}"),
             vec![],
             vec![Op::Write {
-                path: PathBuf::from(".marta").join(format!("assert-{index}.rule")),
+                path: self.dir().join(format!("assert-{index}.rule")),
                 content: rule.into_bytes(),
             }],
             None,
@@ -101,7 +125,7 @@ impl Persist {
             format!("unbind {name}"),
             vec![],
             vec![Op::Remove {
-                path: PathBuf::from(".marta").join(format!("{name}.bind")),
+                path: self.dir().join(format!("{name}.bind")),
             }],
             None,
             "bind",
@@ -118,7 +142,7 @@ impl Persist {
             format!("remove assert {rule}"),
             vec![],
             vec![Op::Remove {
-                path: PathBuf::from(".marta").join(format!("assert-{index}.rule")),
+                path: self.dir().join(format!("assert-{index}.rule")),
             }],
             None,
             "assert",
@@ -133,7 +157,7 @@ impl Persist {
                 format!("replay bind {}", b.name),
                 vec![],
                 vec![Op::Write {
-                    path: PathBuf::from(".marta").join(format!("{}.bind", b.name)),
+                    path: self.dir().join(format!("{}.bind", b.name)),
                     content: b.value.as_bytes().to_vec(),
                 }],
                 None,
@@ -145,7 +169,7 @@ impl Persist {
                 format!("replay assert {}", a.rule),
                 vec![],
                 vec![Op::Write {
-                    path: PathBuf::from(".marta").join(format!("assert-{}.rule", i + 1)),
+                    path: self.dir().join(format!("assert-{}.rule", i + 1)),
                     content: a.rule.as_bytes().to_vec(),
                 }],
                 None,

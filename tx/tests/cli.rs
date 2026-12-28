@@ -140,3 +140,39 @@ fn bind_assert_and_journal_tools_roundtrip() {
     assert!(fs::read_to_string(root.join(".marta/disk.bind")).is_err());
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn users_have_isolated_owner_only_binders_and_journals() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tmp("multiuser");
+    let run_as = |user: &str, args: &[&str]| -> String {
+        let out = Command::new(bin())
+            .env("MARTA_ROOT", &root)
+            .env("MARTA_USER", user)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "marta {args:?} failed");
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    run_as("alice", &["bind", "set", "disk", "fast"]);
+    run_as("bob", &["bind", "set", "disk", "slow"]);
+    assert!(run_as("alice", &["bind", "show", "disk"]).contains("fast"));
+    assert!(run_as("bob", &["bind", "show", "disk"]).contains("slow"));
+    let alice_bind = root.join(".marta/alice/disk.bind");
+    let bob_bind = root.join(".marta/bob/disk.bind");
+    assert_eq!(fs::read_to_string(&alice_bind).unwrap(), "fast");
+    assert_eq!(fs::read_to_string(&bob_bind).unwrap(), "slow");
+    for path in [
+        root.join("persist-alice.json"),
+        root.join("persist-bob.json"),
+        root.join("alice.journal.json"),
+        root.join("bob.journal.json"),
+        alice_bind,
+        bob_bind,
+    ] {
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{} mode {:o}", path.display(), mode);
+    }
+    let _ = fs::remove_dir_all(&root);
+}

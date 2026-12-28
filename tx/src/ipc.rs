@@ -9,8 +9,15 @@ use std::time::Duration;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Request {
-    Utterance { utterance: String },
-    Cancel,
+    Utterance {
+        utterance: String,
+        #[serde(default)]
+        person: Option<String>,
+    },
+    Cancel {
+        #[serde(default)]
+        person: Option<String>,
+    },
     Ping,
 }
 

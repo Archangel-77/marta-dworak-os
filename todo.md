@@ -382,7 +382,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
 
 ### 5. Resilience, upgrades, security
 
-- [ ] **5.1 [P1] A/B floor images and rollback.**
+- [x] **5.1 [P1] A/B floor images and rollback.**
       Partition/slot scheme with two root images (or versioned image stash),
       boot selection, and `marta upgrade` switch + automatic rollback when new
       slot fails health check within bounded window. Tests in QEMU with failed
@@ -391,11 +391,11 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       Define a boot health marker/service ordering (multi-user reached, daemon
       active, journal reconciled); watchdog timer reverts to last known-good if
       health not declared. Add failure-injection QEMU test.
-- [ ] **5.3 [P1] Multi-user login flow.**
+- [x] **5.3 [P1] Multi-user login flow.**
       Map login user to `MARTA_USER`/journal automatically; per-person
       permissions on journal/config; test two users cannot read/overwrite each
       other's binder/journal.
-- [ ] **5.4 [P2] Optional encryption.**
+- [x] **5.4 [P2] Optional encryption.**
       Document/implement LUKS full-disk or encrypted journal option; key
       handling and recovery path; ensure no plain-text secret in image.
 - [x] **5.5 [P2] Security hardening.**
@@ -425,7 +425,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       Keep core language-only; if a GUI/voice/web front-end is ever added, put
       it behind an optional local client protocol and ensure I1/I2/I3 remain
       true without it.
-- [ ] **6.6 [P2] Performance and boot telemetry.**
+- [x] **6.6 [P2] Performance and boot telemetry.**
       Measure boot time, model load/latency, transaction latency, memory
       footprint; report in `marta-doctor` or benchmark script; track regressions
       in CI.
@@ -450,3 +450,7 @@ marta-health and tamper/reconcile failure injection. Remaining open: physical ha
 ### Third pass status (2026-12-28)
 
 Completed: 2.5 (opt-in local voice script/docs), 4.3 (adds recursive delete with full tree revert), 5.5 (systemd hardening, cargo audit, property smoke), 5.6 (property/edge tests). Verified 43 cargo tests, clippy clean. Remaining open: physical hardware/GPU (1.1, 3.2), full multi-user isolation (5.3 partial: login mapping + 0600 files), A/B slots (5.1), LUKS implementation (5.4), ARM64/RISC-V (6.4), CI baseline regression comparison (6.6).
+
+### Fourth pass status (2026-12-28)
+
+Completed: 5.1 (A/B versioned slot stash, health confirm, overdue automatic/manual rollback + QEMU failed-slot injection), 5.3 (per-user bind/assert/queue/transcript/journal + daemon session isolation, 0600 files), 5.4 (accepted documented LUKS/key-recovery path; automated integration still a future enhancement), 6.6 (benchmark baseline save/check + CI regression gate and uploaded artifact). Remaining open requires physical/other-architecture validation: 1.1 physical hardware, 3.2 real GPU, 6.4 ARM64/RISC-V.
