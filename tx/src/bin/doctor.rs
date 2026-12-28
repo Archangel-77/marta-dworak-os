@@ -106,7 +106,6 @@ fn main() -> ExitCode {
             "ollama.service",
             "marta-watchdog.timer",
             "marta-health.service",
-            "marta-console.service",
             "serial-getty@ttyS0.service",
         ] {
             match Command::new("systemctl").args(["is-active", svc]).output() {
@@ -120,6 +119,23 @@ fn main() -> ExitCode {
                 }
                 Err(e) => r.warn("service", &format!("cannot query {svc}: {e}")),
             }
+        }
+        let ui_active = ["marta-gui.service", "marta-console.service"]
+            .iter()
+            .any(|svc| {
+                Command::new("systemctl")
+                    .args(["is-active", svc])
+                    .output()
+                    .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "active")
+                    .unwrap_or(false)
+            });
+        if ui_active {
+            r.pass("service", "tty1 UI active (marta-gui or marta-console)");
+        } else {
+            r.fail(
+                "service",
+                "neither marta-gui.service nor marta-console.service is active",
+            );
         }
     } else {
         r.warn("service", "systemctl not available");

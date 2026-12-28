@@ -15,6 +15,9 @@ use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+const DEDICATION: &str =
+    "Thank you for showing me how to walk again, on the path to the mountain...";
+
 const USAGE: &str = "\
 marta — speak to the OS.
 
@@ -55,7 +58,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         Some("help") | Some("--help") | Some("-h") => {
-            println!("{USAGE}");
+            println!("\"{DEDICATION}\"\n\n{USAGE}");
             ExitCode::SUCCESS
         }
         Some("status") => {
@@ -199,6 +202,7 @@ fn talk() {
         println!("marta: full model not local; using reduced model (run: marta model full)");
     }
     let person = PersonJournals::default_person(&r);
+    println!("\"{DEDICATION}\"");
     println!("Marta Dworak: I am the OS. Speak. (person: {person}; ctrl-d to end)");
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
@@ -336,6 +340,7 @@ fn talk() {
 }
 
 fn wizard() {
+    println!("\"{DEDICATION}\"\n");
     println!("marta first-run.");
     println!("1. What should I call you? ");
     let mut name = String::new();

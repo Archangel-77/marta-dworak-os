@@ -42,6 +42,7 @@ mount -t devtmpfs dev /dev || echo "dev mount failed"
 [ -e /dev/console ] || mknod /dev/console c 5 1
 exec 1>/dev/console 2>&1
 echo "Marta Dworak installer"
+echo "Thank you for showing me how to walk again, on the path to the mountain..."
 for m in virtio_blk ahci ata_piix ata_generic libata scsi_mod sd_mod nvme usb_storage xhci_pci ehci_pci sr_mod cdrom isofs vfat fat nls_ascii nls_cp437 nls_iso8859_1 nls_utf8; do
   modprobe -q "$m" 2>/dev/null || true
 done

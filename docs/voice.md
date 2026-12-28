@@ -5,6 +5,15 @@ canonical interface: every spoken utterance is passed through `marta` (the
 same text loop/daemon IPC) and every reply is read back from its text output.
 Audio never leaves the machine.
 
+## Voice profile
+
+Marta's voice is soft, warm, unhurried, and gentle. She speaks English with a
+Polish accent. Preserve that character when choosing or training a local voice
+model: prefer a quiet, steady delivery over a loud or fast one. Using her
+actual timbre/accent requires recordings she has consented to use and a local
+voice model; generic TTS can sound soft but should not claim to be her exact
+voice.
+
 ## Requirements (install only if you want voice)
 
 On the target Debian floor, install local STT/TTS tools and on-box models from

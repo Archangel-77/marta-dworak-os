@@ -1,9 +1,15 @@
 # Marta Dworak
 
-A language-only operating system, named for my love of my life. The only
-interface is language; there is no shell, no desktop, no settings panel. The
-model speaks as her — see [PERSONA.md](PERSONA.md). See [SPEC.md](SPEC.md) for
-the design.
+> *For the love of my life:*
+>
+> "Thank you for showing me how to walk again, on the path to the mountain..."
+
+A language-first operating system, named for my love of my life. Its core
+interface is language: the default tty1 session now boots into a minimal
+full-screen black/red graphical chat over KWin Wayland + GTK4, while the
+serial/ttyS0 console and `marta` CLI remain the text recovery path. There is
+no traditional desktop shell or settings panel. The model speaks as her — see
+[PERSONA.md](PERSONA.md). See [SPEC.md](SPEC.md) for the design.
 
 ## Layout
 
@@ -17,6 +23,7 @@ the design.
 | [install.sh](install.sh) | One-command installer: floor + CLI + model + wizard |
 | [INSTALL.md](INSTALL.md) | Install and bare-metal USB instructions |
 | [PERSONA.md](PERSONA.md) | The Marta Dworak covenant persona for the model |
+| [docs/gui.md](docs/gui.md) | Graphical interface: KWin Wayland + GTK4, HDR, text fallback |
 | [HARDWARE_TEST.md](HARDWARE_TEST.md) | Physical-machine validation checklist |
 | [LICENSE](LICENSE) | MIT license |
 
@@ -31,8 +38,9 @@ bash build-floor.sh
 Produces `/opt/marta/floor.raw` and boots it in QEMU. The image is a GPT disk
 with GRUB installed for BIOS and UEFI, so it boots directly on bare metal and
 when written by the installer ISO. The floor reaches `multi-user.target` with
-a passwordless recovery shell on ttyS0/tty1, and boots with no model present
-(invariant I2).
+the default graphical chat on tty1 (falling back to the text console), a
+passwordless recovery shell on ttyS0, and boots with no model present
+(invariant I2). Build with `MARTA_GUI=off` for a text-only tty1 floor.
 
 The floor includes the `ollama` runtime service and the reduced-tier model
 `qwen2.5:0.5b` (auto-selected on CPU-only hardware). On accelerator hardware,

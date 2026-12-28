@@ -33,7 +33,7 @@ qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/bios.qcow2"
 (
   nap 12; printf 'root\n'; nap 3
   printf 'echo ===CHECK===\n'; nap 1
-  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer marta-health.service marta-console.service serial-getty@ttyS0.service; do echo SVC:$s=$(systemctl is-active $s); done\n'; nap 3
+  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer marta-health.service serial-getty@ttyS0.service; do echo SVC:$s=$(systemctl is-active $s); done; if systemctl is-active --quiet marta-gui.service || systemctl is-active --quiet marta-console.service; then echo SVC:marta-ui.service=active; else echo SVC:marta-ui.service=inactive; fi\n'; nap 3
   printf 'marta mode cautious\n'; nap 1
   printf 'marta mode\n'; nap 1
   printf 'marta-doctor\n'; nap 4
@@ -52,7 +52,7 @@ check "$WORK/bios.log" "SVC:marta-daemon.service=active" "service: marta-daemon 
 check "$WORK/bios.log" "SVC:ollama.service=active" "service: ollama active"
 check "$WORK/bios.log" "SVC:marta-watchdog.timer=active" "service: marta-watchdog.timer active"
 check "$WORK/bios.log" "SVC:marta-health.service=active" "service: marta-health declared healthy"
-check "$WORK/bios.log" "SVC:marta-console.service=active" "service: marta-console active on tty1"
+check "$WORK/bios.log" "SVC:marta-ui.service=active" "service: tty1 GUI/text UI active"
 check "$WORK/bios.log" "SVC:serial-getty@ttyS0.service=active" "service: serial-getty@ttyS0 active"
 check "$WORK/bios.log" "mode: cautious" "mode: cautious persists across calls"
 check "$WORK/bios.log" "reduced mode" "mode: reduced vocabulary announced"

@@ -63,7 +63,16 @@ chroot /mnt/floor /bin/bash -c "
       if apt-cache show \"\$p\" >/dev/null 2>&1; then GPU_PKGS=\"\$GPU_PKGS \$p\"; fi
     done
   fi
+  GUI_PKGS=''
+  if [ \"\${MARTA_GUI:-kwin}\" != 'off' ]; then
+    for p in kwin-wayland libgtk-4-1 libgl1-mesa-dri libegl1 libgles2 dbus kscreen; do
+      if apt-cache show \"\$p\" >/dev/null 2>&1; then GUI_PKGS=\"\$GUI_PKGS \$p\"; fi
+    done
+  fi
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs \$GPU_PKGS >/dev/null
+  if [ -n \"\$GUI_PKGS\" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$GUI_PKGS >/dev/null
+  fi
   ln -sf /lib/systemd/systemd /sbin/init
   printf 'virtio\nvirtio_blk\nvirtio_pci\next2\nahci\nnvme\nsd_mod\nusb_storage\ne1000\nigc\ntpm_tis\ntpm_crb\ndm_crypt\n' > /etc/initramfs-tools/modules
   mkdir -p /etc/modules-load.d
@@ -76,7 +85,34 @@ rm -rf /mnt/floor/var/lib/apt/lists/* /mnt/floor/var/cache/apt/* /mnt/floor/etc/
 # are passwordless because root's password is empty. Do not add extra gettys on
 # those ttys; they would fight the stock ones for the console.
 
+cat > /mnt/floor/etc/issue <<'EOF'
+Marta Dworak OS
+"Thank you for showing me how to walk again, on the path to the mountain..."
+
+Debian GNU/Linux 13 \n \l
+EOF
+cat > /mnt/floor/etc/motd <<'EOF'
+"Thank you for showing me how to walk again, on the path to the mountain..."
+
+Welcome home.
+EOF
+
 # 4b. Ship the marta CLI and daemon into the floor, run the daemon at boot.
+GUI_ENABLED=0
+if [ "${MARTA_GUI:-kwin}" != "off" ] && [ -f "$REPO_DIR/gui/marta-gui.c" ]; then
+  if command -v gcc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists gtk4; then
+    if gcc -O2 -Wall $(pkg-config --cflags gtk4) "$REPO_DIR/gui/marta-gui.c" \
+        -o /tmp/marta-gui $(pkg-config --libs gtk4); then
+      install -m755 /tmp/marta-gui /mnt/floor/usr/local/bin/marta-gui
+      rm -f /tmp/marta-gui
+      GUI_ENABLED=1
+    else
+      echo "WARN: GUI compile failed; falling back to text console" >&2
+    fi
+  else
+    echo "WARN: gcc/libgtk-4-dev not found on build host; GUI layer disabled" >&2
+  fi
+fi
 if [ ! -x "$REPO_DIR/tx/target/release/marta" ] && command -v cargo >/dev/null 2>&1; then
   (cd "$REPO_DIR/tx" && cargo build --release >/dev/null 2>&1) || true
 fi
@@ -282,7 +318,44 @@ Restart=no
 [Install]
 WantedBy=multi-user.target
 EOF
-  ln -sf /etc/systemd/system/marta-console.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-console.service
+  if [ "$GUI_ENABLED" = "1" ]; then
+    install -m755 "$REPO_DIR/scripts/marta-gui-session" /mnt/floor/usr/local/bin/marta-gui-session
+    cat > /mnt/floor/etc/systemd/system/marta-gui.service <<'EOF'
+[Unit]
+Description=Marta Dworak graphical session (KWin Wayland + GTK4)
+After=marta-daemon.service ollama.service systemd-user-sessions.service
+Conflicts=getty@tty1.service marta-console.service
+
+[Service]
+Type=simple
+Environment=HOME=/root
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+Environment=OLLAMA_HOST=127.0.0.1:11434
+Environment=XDG_RUNTIME_DIR=/run/user/0
+Environment=XDG_SESSION_TYPE=wayland
+Environment=WAYLAND_DISPLAY=wayland-0
+Environment=XDG_SEAT=seat0
+Environment=XDG_VTNR=1
+Environment=QT_QPA_PLATFORM=wayland
+Environment=GDK_BACKEND=wayland
+Environment=MARTA_GUI=kwin
+ExecStart=/usr/local/bin/marta-gui-session
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    ln -sf /etc/systemd/system/marta-gui.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-gui.service
+  else
+    ln -sf /etc/systemd/system/marta-console.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-console.service
+  fi
   find /mnt/floor/etc/systemd/system -name 'getty@tty1.service' -delete 2>/dev/null || true
 fi
 rm -f "$FLOOR"/boot/initrd.img-*

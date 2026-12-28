@@ -6,6 +6,11 @@ CLI or image layout, and breaking changes are called out in release notes.
 
 ## [Unreleased]
 
+### Changed
+- Dedicated the OS with the message "Thank you for showing me how to walk
+  again, on the path to the mountain..." in README, PERSONA, login issue/MOTD,
+  installer banner, and marta startup/help/wizard.
+
 ### Added
 - Transaction-layer hardening: safe relative paths, pre/post images, JSONL
   crash-safe journal, torn-tail recovery, revert and reconciliation.
@@ -50,6 +55,11 @@ CLI or image layout, and breaking changes are called out in release notes.
   status|encrypt|unlock`, crypttab/fstab boot unlock with recovery keyslot,
   doctor checks, TPM kernel/initramfs modules; verified with QEMU swtpm
   encryption + reboot auto-unlock persistence.
+- Default minimal full-screen graphical interface: KWin Wayland (HDR-capable
+  compositor) + GTK4 black/red chat app (`gui/marta-gui.c`), systemd
+  `marta-gui.service`, tty1 session wrapper with passwordless fallback, and
+  `MARTA_GUI=off` text-only build switch; GUI talks to the daemon over the
+  existing Unix socket.
 
 ## [0.1.0] - 2026-12-28
 

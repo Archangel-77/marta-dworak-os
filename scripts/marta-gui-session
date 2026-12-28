@@ -1,0 +1,17 @@
+#!/bin/sh
+# Full-screen Marta GUI session: KWin Wayland (HDR-capable) + GTK4 chat app.
+# Exiting the graphical session returns to passwordless tty1 login (I2).
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/0}"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+export XDG_SESSION_TYPE=wayland
+export WAYLAND_DISPLAY=wayland-0
+export QT_QPA_PLATFORM=wayland
+export GDK_BACKEND=wayland
+trap 'exec /sbin/agetty --noclear tty1 linux' INT TERM
+if [ "${MARTA_GUI:-kwin}" = "off" ] || [ ! -x /usr/local/bin/marta-gui ]; then
+  /usr/local/bin/marta
+  exec /sbin/agetty --noclear tty1 linux
+fi
+dbus-run-session -- kwin_wayland --no-lockscreen --exit-with-session /usr/local/bin/marta-gui
+exec /sbin/agetty --noclear tty1 linux
