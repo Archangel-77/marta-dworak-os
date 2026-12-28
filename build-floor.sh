@@ -110,6 +110,9 @@ WantedBy=multi-user.target
 EOF
     ln -sf /etc/systemd/system/ollama.service /mnt/floor/etc/systemd/system/multi-user.target.wants/ollama.service
   fi
+  if [ -x "$REPO_DIR/tx/target/release/doctor" ]; then
+    install -m755 "$REPO_DIR/tx/target/release/doctor" /mnt/floor/usr/local/bin/marta-doctor
+  fi
   if [ -x "$REPO_DIR/tx/target/release/watchdog" ]; then
     install -m755 "$REPO_DIR/tx/target/release/watchdog" /mnt/floor/usr/local/bin/marta-watchdog
     cat > /mnt/floor/etc/systemd/system/marta-watchdog.service <<'EOF'

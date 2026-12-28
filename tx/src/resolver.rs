@@ -7,8 +7,10 @@
 //! v0.1: a local ollama endpoint, a fixed schema, and a hard rule that the
 //! model's output is data until the transaction layer interprets it.
 
+use crate::mode::Mode;
 use crate::{Op, Transaction};
 use serde::Deserialize;
+use std::path::Path;
 use std::process::Command;
 
 /// The schema the model must fill. Four constructs, per SPEC §2.
@@ -28,6 +30,26 @@ pub const VOCABULARY: [&str; 4] = ["resolve", "bind", "assert", "transact"];
 
 /// Structured-output schema used by ollama so small models still stay on-schema.
 pub const RESOLVER_SCHEMA: &str = r#"{"type":"object","properties":{"intent":{"type":"string"},"construct":{"type":"string","enum":["resolve","bind","assert","transact"]},"path":{"type":["string","null"]},"content":{"type":["string","null"]},"cost":{"type":["string","null"]},"confidence":{"type":"number"}},"required":["intent","construct","path","content","cost","confidence"]}"#;
+
+/// Choose the effective mode/model: a Full request falls back to the bundled
+/// reduced model when the full 7b weights are not present locally.
+pub fn effective_mode(root: impl AsRef<Path>) -> (Mode, Resolver) {
+    let root = root.as_ref();
+    let requested = Mode::boot_mode(root);
+    if requested == Mode::Full {
+        let full = Resolver::new(Mode::Full.model_name());
+        if full.model_available() {
+            return (Mode::Full, full);
+        }
+        let reduced = Resolver::new(Mode::Reduced.model_name());
+        if reduced.model_available() {
+            return (Mode::Reduced, reduced);
+        }
+        return (Mode::Full, full);
+    }
+    let reduced = Resolver::new(Mode::Reduced.model_name());
+    (Mode::Reduced, reduced)
+}
 
 /// Low-confidence proposals get one sharp question before the system takes
 /// its most probable reading (SPEC §4, ambiguous intents).

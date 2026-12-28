@@ -4,14 +4,14 @@ use marta_dworak_tx::gate::Gate;
 use marta_dworak_tx::journal::PersonJournals;
 use marta_dworak_tx::mode::Mode;
 use marta_dworak_tx::persist::Persist;
-use marta_dworak_tx::resolver::{find_match, Resolver};
+use marta_dworak_tx::resolver::{effective_mode, find_match};
 use marta_dworak_tx::variance::VarianceLog;
 use marta_dworak_tx::{Outcome, TxLayer};
 use std::env;
 use std::fs;
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 const USAGE: &str = "\
 marta — speak to the OS.
@@ -20,6 +20,7 @@ marta — speak to the OS.
   marta wizard     first-run setup: name, model, mode
   marta help       this text
   marta mode       show or set the mode tier
+  marta model      show models or pull a tier (reduced | full)
   marta revert     undo the last transaction
   marta log        show the journal tail
   marta upgrade    apply a new floor image as a transaction
@@ -34,6 +35,7 @@ fn main() -> ExitCode {
         Some("wizard") => { wizard(); ExitCode::SUCCESS }
         Some("help") | Some("--help") | Some("-h") => { println!("{USAGE}"); ExitCode::SUCCESS }
         Some("mode") => { mode(&args[1..]); ExitCode::SUCCESS }
+        Some("model") => { model_cmd(&args[1..]); ExitCode::SUCCESS }
         Some("revert") => { revert(); ExitCode::SUCCESS }
         Some("log") => { log(&args[1..]); ExitCode::SUCCESS }
         Some("upgrade") => { upgrade(&args[1..]); ExitCode::SUCCESS }
@@ -71,14 +73,18 @@ fn talk() {
     let gate = Gate::new();
     let mut persist = Persist::load(r.join("persist.json"));
     let mut variance = VarianceLog::load(r.join("variance.json"));
-    println!("{}", Mode::boot_mode(&r).announce());
+    let requested = Mode::boot_mode(&r);
+    let (announced, _) = effective_mode(&r);
+    println!("{}", announced.announce());
+    if requested == Mode::Full && announced == Mode::Reduced {
+        println!("marta: full model not local; using reduced model (run: marta model full)");
+    }
     println!("Marta Dworak: I am the OS. Speak. (ctrl-d to end)");
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let utterance = match line { Ok(l) if !l.trim().is_empty() => l, _ => break };
         let _guard = gate.enter();
-        let mode = Mode::boot_mode(&r);
-        let resolver = Resolver::new(mode.model_name());
+        let (mode, resolver) = effective_mode(&r);
         if !resolver.model_available() {
             queue_utterance(&r, &utterance);
             println!("The model is away — I queued that for when it returns.");
@@ -187,6 +193,32 @@ fn mode(args: &[String]) {
     } else {
         let tier = Mode::read_tier(&r);
         println!("mode: {tier} — {}", Mode::from_tier(&tier).announce());
+    }
+}
+
+fn pull_model(model: &str) {
+    println!("pulling {model} ...");
+    match Command::new("ollama").args(["pull", model]).status() {
+        Ok(s) if s.success() => println!("model {model} ready"),
+        Ok(s) => eprintln!("marta model: pull failed ({s})"),
+        Err(e) => eprintln!("marta model: ollama unavailable: {e}"),
+    }
+}
+
+fn model_cmd(args: &[String]) {
+    match args.first().map(|s| s.as_str()) {
+        Some("full") => pull_model(Mode::Full.model_name()),
+        Some("reduced") => pull_model(Mode::Reduced.model_name()),
+        Some("list") | None => {
+            let r = root();
+            let (mode, _) = effective_mode(&r);
+            println!("effective mode: {} — model: {}", mode.announce(), mode.model_name());
+            match Command::new("ollama").args(["list"]).output() {
+                Ok(o) if o.status.success() => print!("{}", String::from_utf8_lossy(&o.stdout)),
+                _ => println!("ollama unavailable"),
+            }
+        }
+        Some(other) => eprintln!("marta model: unknown '{other}' (use: marta model [full|reduced|list])"),
     }
 }
 

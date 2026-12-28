@@ -9,7 +9,7 @@ use marta_dworak_tx::gate::Gate;
 use marta_dworak_tx::journal::PersonJournals;
 use marta_dworak_tx::mode::Mode;
 use marta_dworak_tx::persist::Persist;
-use marta_dworak_tx::resolver::{find_match, Resolver};
+use marta_dworak_tx::resolver::{effective_mode, find_match};
 use marta_dworak_tx::variance::VarianceLog;
 use marta_dworak_tx::{Outcome, TxLayer};
 use std::env;
@@ -42,8 +42,7 @@ impl Control {
     /// (the caller keeps the intent queued for replay).
     fn process(&mut self, utterance: &str) -> bool {
         let _guard = self.gate.enter();
-        let mode = Mode::boot_mode(&self.root);
-        let resolver = Resolver::new(mode.model_name());
+        let (mode, resolver) = effective_mode(&self.root);
         if !resolver.model_available() {
             return false;
         }
@@ -135,8 +134,12 @@ fn main() {
     );
     let _ = fs::create_dir_all(&root);
 
-    let mode = Mode::boot_mode(&root);
+    let requested = Mode::boot_mode(&root);
+    let (mode, _) = effective_mode(&root);
     println!("{}", mode.announce());
+    if requested == Mode::Full && mode == Mode::Reduced {
+        println!("marta: full model not local; using reduced model (run: marta model full)");
+    }
 
     let jp = PersonJournals::default_path(&root);
     let mut txl = TxLayer::new(&root, &jp).load();
@@ -178,8 +181,7 @@ fn main() {
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
             .collect();
-        let mode = Mode::boot_mode(&root);
-        let resolver = Resolver::new(mode.model_name());
+        let (_, resolver) = effective_mode(&root);
         if !queued.is_empty() && resolver.model_available() {
             let mut remaining = Vec::new();
             for u in queued {

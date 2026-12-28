@@ -17,6 +17,8 @@ the design.
 | [install.sh](install.sh) | One-command installer: floor + CLI + model + wizard |
 | [INSTALL.md](INSTALL.md) | Install and bare-metal USB instructions |
 | [PERSONA.md](PERSONA.md) | The Marta Dworak covenant persona for the model |
+| [HARDWARE_TEST.md](HARDWARE_TEST.md) | Physical-machine validation checklist |
+| [LICENSE](LICENSE) | MIT license |
 
 ## Build the floor
 
@@ -34,9 +36,10 @@ a passwordless recovery shell on ttyS0/tty1, and boots with no model present
 
 The floor includes the `ollama` runtime service and the reduced-tier model
 `qwen2.5:0.5b` (auto-selected on CPU-only hardware). On accelerator hardware,
-pull the full model once (`ollama pull qwen2.5:7b-instruct-q4_K_M`) or place it
-in `/root/.ollama`. Without an available model, `marta-daemon` stays active and
-queues utterances for replay.
+if `qwen2.5:7b-instruct-q4_K_M` is absent the system falls back to the bundled
+reduced model and announces it; pull the full model when online with
+`marta model full` (or place it in `/root/.ollama`). Without any available
+model, `marta-daemon` stays active and queues utterances for replay.
 
 ## Build the installer ISO
 
@@ -88,3 +91,10 @@ cargo build --release --bin marta
 - **I1** — the model produces intent, never effect. Only the transaction layer touches the machine.
 - **I2** — every state is reachable without the model.
 - **I3** — the journal is the truth; if it disagrees with the system, the system reverts.
+
+## Validation and license
+
+- Automated QEMU checks: `bash check-os.sh /opt/marta/floor.raw` (BIOS + UEFI).
+- Physical-machine checklist: [HARDWARE_TEST.md](HARDWARE_TEST.md); on-device
+  report: `marta-doctor`.
+- License: [MIT](LICENSE).

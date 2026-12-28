@@ -20,7 +20,9 @@ fn fake_ollama(base: &Path) -> PathBuf {
     let script = r#"#!/bin/sh
 if [ "$1" = "list" ]; then
   echo "NAME ID SIZE MODIFIED"
-  echo "qwen2.5:7b-instruct-q4_K_M abc 4.7 GB now"
+  if [ "${FAKE_REDUCED_ONLY:-0}" != "1" ]; then
+    echo "qwen2.5:7b-instruct-q4_K_M abc 4.7 GB now"
+  fi
   echo "qwen2.5:0.5b def 397 MB now"
   exit 0
 fi
@@ -96,6 +98,34 @@ fn talk_runs_constructs_ambiguity_and_refuses_escape() {
     assert!(stdout.contains("unsafe path refused"), "safe path refusal missing: {stdout}");
     assert!(stdout.contains("bound disk"), "bind missing: {stdout}");
     assert!(stdout.contains("asserted backup succeeds"), "assert missing: {stdout}");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn full_mode_falls_back_to_reduced_when_full_missing() {
+    let base = base("fallback");
+    let root = base.join("root");
+    let bin = fake_ollama(&base);
+    fs::write(root.join("wizard.conf"), "mode=normal\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_marta"))
+        .env("MARTA_ROOT", &root)
+        .env("PATH", path_with(&bin))
+        .env("FAKE_REDUCED_ONLY", "1")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        writeln!(stdin, "write hello").unwrap();
+    }
+    let out = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success());
+    assert!(stdout.contains("full model not local; using reduced model"), "fallback notice missing: {stdout}");
+    assert!(stdout.contains("reduced mode"), "reduced mode not announced: {stdout}");
+    assert_eq!(fs::read_to_string(root.join("note.txt")).unwrap(), "hello");
     let _ = fs::remove_dir_all(&base);
 }
 

@@ -234,6 +234,11 @@ end-to-end OS compliance. Each task keeps `cargo test` and the harness green.
       Bind/Assert persistence + replay, CLI contract tests, and `check-os.sh`
       automated in-OS check (12/12 PASS, BIOS + UEFI) all pass.
 - [x] **Tests:** 29 unit + 3 CLI + 2 model-flow tests pass; harness 16/16.
+- [x] **License / hardware validation / model fallback (2026-12-28):**
+      MIT `LICENSE` added; `marta-doctor` validation binary + `HARDWARE_TEST.md`
+      checklist added; full-model requests now fall back to bundled reduced
+      `qwen2.5:0.5b` when 7b weights are absent; `marta model [list|reduced|full]`
+      manages optional pulls; `check-os.sh` now 14/14 PASS including doctor.
 - [x] **E2 final media closed:** `/opt/marta/marta.iso` (917 MB) and
       `/opt/marta/marta-usb.img` (1.04 GB, copied to `marta-usb.img`) rebuilt from
       the final floor. Final BIOS ISO install and BIOS USB install both write the
