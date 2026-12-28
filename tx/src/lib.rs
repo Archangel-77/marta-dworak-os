@@ -9,8 +9,10 @@
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::fs;
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
 
 pub mod gate;
 pub mod journal;
@@ -58,6 +60,14 @@ pub struct Journal {
     pub entries: Vec<JournalEntry>,
 }
 
+/// The state of one path before or after a transaction.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum FileState {
+    Absent,
+    File { content: Vec<u8> },
+    Dir,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JournalEntry {
     pub seq: u64,
@@ -65,9 +75,15 @@ pub struct JournalEntry {
     pub intent: String,
     pub outcome: Outcome,
     pub provenance: String,
-    /// The paths this transaction touched, for the inverse on revert.
+    /// The relative paths this transaction touched, for the inverse on revert.
     #[serde(default)]
     pub paths: Vec<PathBuf>,
+    /// State of each path before application (aligned with `paths`).
+    #[serde(default)]
+    pub preimages: Vec<FileState>,
+    /// State of each path after application (aligned with `paths`).
+    #[serde(default)]
+    pub postimages: Vec<FileState>,
 }
 
 impl Transaction {
@@ -106,6 +122,8 @@ pub struct TxLayer {
     root: PathBuf,
     journal: Journal,
     journal_path: PathBuf,
+    journal_warning: Option<String>,
+    needs_journal_rewrite: bool,
 }
 
 impl TxLayer {
@@ -114,22 +132,108 @@ impl TxLayer {
             root: root.as_ref().to_path_buf(),
             journal: Journal::default(),
             journal_path: journal_path.as_ref().to_path_buf(),
+            journal_warning: None,
+            needs_journal_rewrite: false,
         }
     }
 
-    /// Load the journal from disk. Corrupt journal => empty, and the system
-    /// reverts to last known good (I3).
+    /// Load the journal. Legacy single-object journals are upgraded on the
+    /// next write; JSONL journals with a torn tail keep their valid prefix.
     pub fn load(mut self) -> Self {
-        if let Ok(data) = fs::read_to_string(&self.journal_path) {
-            if let Ok(j) = serde_json::from_str::<Journal>(&data) {
-                self.journal = j;
+        self.journal_warning = None;
+        self.needs_journal_rewrite = false;
+        let data = match fs::read_to_string(&self.journal_path) {
+            Ok(d) => d,
+            Err(e) => {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    self.journal_warning = Some(format!("journal unreadable: {e}"));
+                }
+                return self;
             }
+        };
+        if data.trim().is_empty() {
+            return self;
+        }
+        if let Ok(j) = serde_json::from_str::<Journal>(&data) {
+            self.journal = j;
+            self.needs_journal_rewrite = true;
+            return self;
+        }
+        let mut entries = Vec::new();
+        let mut valid_bytes = 0usize;
+        let mut offset = 0usize;
+        let mut corrupt = false;
+        for line in data.split_inclusive('\n') {
+            offset += line.len();
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                valid_bytes = offset;
+                continue;
+            }
+            match serde_json::from_str::<JournalEntry>(trimmed) {
+                Ok(e) => {
+                    entries.push(e);
+                    valid_bytes = offset;
+                }
+                Err(_) => {
+                    corrupt = true;
+                    break;
+                }
+            }
+        }
+        self.journal = Journal { entries };
+        if corrupt {
+            self.journal_warning = Some("journal had a corrupt tail; kept the valid prefix".into());
+            self.needs_journal_rewrite = true;
+            if let Ok(f) = OpenOptions::new().write(true).open(&self.journal_path) {
+                let _ = f.set_len(valid_bytes as u64);
+                let _ = f.sync_all();
+            }
+        } else if !data.ends_with('\n') {
+            self.needs_journal_rewrite = true;
         }
         self
     }
 
-    fn append_journal(&mut self, digest: &str, intent: &str, outcome: Outcome, provenance: &str, paths: Vec<PathBuf>) {
-        let seq = self.journal.entries.len() as u64 + 1;
+    pub fn journal_warning(&self) -> Option<&str> {
+        self.journal_warning.as_deref()
+    }
+
+    fn rewrite_journal(&mut self) {
+        if let Some(parent) = self.journal_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let mut data = String::new();
+        for e in &self.journal.entries {
+            if let Ok(line) = serde_json::to_string(e) {
+                data.push_str(&line);
+                data.push('\n');
+            }
+        }
+        let tmp = self.journal_path.with_extension("tmp");
+        if fs::write(&tmp, data).is_ok() {
+            if let Ok(f) = OpenOptions::new().write(true).open(&tmp) {
+                let _ = f.sync_all();
+            }
+            if fs::rename(&tmp, &self.journal_path).is_err() {
+                let _ = fs::copy(&tmp, &self.journal_path);
+                let _ = fs::remove_file(&tmp);
+            }
+            self.needs_journal_rewrite = false;
+        }
+    }
+
+    fn append_journal(
+        &mut self,
+        digest: &str,
+        intent: &str,
+        outcome: Outcome,
+        provenance: &str,
+        paths: Vec<PathBuf>,
+        preimages: Vec<FileState>,
+        postimages: Vec<FileState>,
+    ) {
+        let seq = self.journal.entries.last().map(|e| e.seq).unwrap_or(0) + 1;
         self.journal.entries.push(JournalEntry {
             seq,
             digest: digest.to_string(),
@@ -137,22 +241,112 @@ impl TxLayer {
             outcome,
             provenance: provenance.to_string(),
             paths,
+            preimages,
+            postimages,
         });
-        if let Ok(json) = serde_json::to_string(&self.journal) {
-            let _ = fs::write(&self.journal_path, json);
+        if self.needs_journal_rewrite {
+            self.rewrite_journal();
+            return;
+        }
+        let line = match self.journal.entries.last() {
+            Some(e) => serde_json::to_string(e).unwrap_or_default(),
+            None => return,
+        };
+        if let Some(parent) = self.journal_path.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        match OpenOptions::new().create(true).append(true).open(&self.journal_path) {
+            Ok(mut f) => {
+                let _ = writeln!(f, "{line}");
+                let _ = f.sync_all();
+            }
+            Err(e) => {
+                self.journal_warning = Some(format!("journal append failed: {e}"));
+            }
+        }
+    }
+
+    fn safe_relative(path: &Path) -> Result<PathBuf, String> {
+        let mut clean = PathBuf::new();
+        let mut count = 0usize;
+        for comp in path.components() {
+            match comp {
+                Component::Normal(part) => {
+                    clean.push(part);
+                    count += 1;
+                }
+                Component::CurDir => {}
+                _ => return Err(format!("unsafe path refused: {}", path.display())),
+            }
+        }
+        if count == 0 {
+            return Err("unsafe path refused: empty path".into());
+        }
+        Ok(clean)
+    }
+
+    fn resolve_path(root: &Path, path: &Path) -> Result<(PathBuf, PathBuf), String> {
+        let rel = Self::safe_relative(path)?;
+        fs::create_dir_all(root).map_err(|e| format!("root unavailable: {e}"))?;
+        let root_c = fs::canonicalize(root).map_err(|e| format!("root unavailable: {e}"))?;
+        let mut cur = root_c.clone();
+        for comp in rel.components() {
+            if let Component::Normal(part) = comp {
+                cur.push(part);
+                match fs::symlink_metadata(&cur) {
+                    Ok(md) if md.file_type().is_symlink() => {
+                        return Err(format!("unsafe path refused (symlink): {}", path.display()));
+                    }
+                    Ok(_) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("path check failed: {e}")),
+                }
+            }
+        }
+        Ok((rel, cur))
+    }
+
+    fn capture_state(full: &Path) -> Result<FileState, String> {
+        match fs::metadata(full) {
+            Ok(md) if md.is_dir() => Ok(FileState::Dir),
+            Ok(_) => match fs::read(full) {
+                Ok(content) => Ok(FileState::File { content }),
+                Err(e) => Err(format!("read failed: {e}")),
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(FileState::Absent),
+            Err(e) => Err(format!("stat failed: {e}")),
+        }
+    }
+
+    fn restore_state(full: &Path, state: &FileState) -> Result<(), String> {
+        match state {
+            FileState::Absent => match fs::symlink_metadata(full) {
+                Ok(md) if md.is_dir() => fs::remove_dir(full).map_err(|e| e.to_string()),
+                Ok(_) => fs::remove_file(full).map_err(|e| e.to_string()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(e) => Err(e.to_string()),
+            },
+            FileState::File { content } => {
+                if let Some(parent) = full.parent() {
+                    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                }
+                fs::write(full, content).map_err(|e| e.to_string())
+            }
+            FileState::Dir => fs::create_dir_all(full).map_err(|e| e.to_string()),
         }
     }
 
     /// Check preconditions. Refused, not retried.
     fn check_preconditions(&self, tx: &Transaction) -> Result<(), String> {
         for p in &tx.preconditions {
-            // Precondition language: "exists:<path>" or "absent:<path>".
             if let Some(path) = p.strip_prefix("exists:") {
-                if !self.root.join(path).exists() {
+                let (_, full) = Self::resolve_path(&self.root, Path::new(path))?;
+                if !full.exists() {
                     return Err(format!("precondition failed: exists:{path}"));
                 }
             } else if let Some(path) = p.strip_prefix("absent:") {
-                if self.root.join(path).exists() {
+                let (_, full) = Self::resolve_path(&self.root, Path::new(path))?;
+                if full.exists() {
                     return Err(format!("precondition failed: absent:{path}"));
                 }
             } else {
@@ -173,75 +367,90 @@ impl TxLayer {
             eprintln!("cost: {cost}");
         }
         if !tx.verify() {
-            self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: "bad signature".into() }, &tx.provenance, vec![]);
-            return Outcome::Refused { reason: "bad signature".into() };
+            let reason = "bad signature".to_string();
+            self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: reason.clone() }, &tx.provenance, vec![], vec![], vec![]);
+            return Outcome::Refused { reason };
         }
         if let Err(e) = self.check_preconditions(tx) {
-            self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: e.clone() }, &tx.provenance, vec![]);
+            self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: e.clone() }, &tx.provenance, vec![], vec![], vec![]);
             return Outcome::Refused { reason: e };
         }
 
-        // Snapshot for rollback: remember prior content of every touched path.
-        let mut snapshot: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+        // Prepare safe paths and pre/post images before touching anything.
+        let mut prepared: Vec<(PathBuf, PathBuf, FileState, FileState)> = Vec::new();
         for op in &tx.ops {
             let path = match op {
                 Op::Write { path, .. } => path,
                 Op::Remove { path } => path,
                 Op::Mkdir { path } => path,
             };
-            let full = self.root.join(path);
-            let prior = fs::read(&full).ok();
-            snapshot.push((full, prior));
+            let (rel, full) = match Self::resolve_path(&self.root, path) {
+                Ok(v) => v,
+                Err(e) => {
+                    self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: e.clone() }, &tx.provenance, vec![], vec![], vec![]);
+                    return Outcome::Refused { reason: e };
+                }
+            };
+            let pre = match Self::capture_state(&full) {
+                Ok(s) => s,
+                Err(e) => {
+                    self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: e.clone() }, &tx.provenance, vec![], vec![], vec![]);
+                    return Outcome::Refused { reason: e };
+                }
+            };
+            let post = match op {
+                Op::Write { content, .. } => FileState::File { content: content.clone() },
+                Op::Remove { .. } => FileState::Absent,
+                Op::Mkdir { .. } => FileState::Dir,
+            };
+            prepared.push((rel, full, pre, post));
         }
 
         let mut applied = 0usize;
-        for op in &tx.ops {
-            match op {
-                Op::Write { path, content } => {
-                    let full = self.root.join(path);
+        for (i, op) in tx.ops.iter().enumerate() {
+            let full = &prepared[i].1;
+            let result: Result<(), ()> = match op {
+                Op::Write { content, .. } => {
                     if let Some(parent) = full.parent() {
                         let _ = fs::create_dir_all(parent);
                     }
-                    if fs::write(&full, content).is_err() {
-                        self.rollback(&snapshot, applied, &tx.digest, &tx.intent, &tx.provenance, "write failed");
-                        return Outcome::RolledBack { reason: "write failed".into() };
-                    }
+                    fs::write(full, content).map_err(|_| ())
                 }
-                Op::Remove { path } => {
-                    let full = self.root.join(path);
-                    if fs::remove_file(&full).is_err() {
-                        self.rollback(&snapshot, applied, &tx.digest, &tx.intent, &tx.provenance, "remove failed");
-                        return Outcome::RolledBack { reason: "remove failed".into() };
-                    }
-                }
-                Op::Mkdir { path } => {
-                    let full = self.root.join(path);
-                    if fs::create_dir_all(&full).is_err() {
-                        self.rollback(&snapshot, applied, &tx.digest, &tx.intent, &tx.provenance, "mkdir failed");
-                        return Outcome::RolledBack { reason: "mkdir failed".into() };
-                    }
-                }
+                Op::Remove { .. } => fs::remove_file(full).map_err(|_| ()),
+                Op::Mkdir { .. } => fs::create_dir_all(full).map_err(|_| ()),
+            };
+            if result.is_err() {
+                let reason = match op {
+                    Op::Write { .. } => "write failed",
+                    Op::Remove { .. } => "remove failed",
+                    Op::Mkdir { .. } => "mkdir failed",
+                }.to_string();
+                self.rollback(&prepared, applied, &tx.digest, &tx.intent, &tx.provenance, &reason);
+                return Outcome::RolledBack { reason };
             }
             applied += 1;
         }
 
-        let paths: Vec<PathBuf> = tx.ops.iter().map(|op| match op {
-            Op::Write { path, .. } => path.clone(),
-            Op::Remove { path } => path.clone(),
-            Op::Mkdir { path } => path.clone(),
-        }).collect();
-        self.append_journal(&tx.digest, &tx.intent, Outcome::Applied, &tx.provenance, paths);
+        let paths = prepared.iter().map(|p| p.0.clone()).collect();
+        let preimages = prepared.iter().map(|p| p.2.clone()).collect();
+        let postimages = prepared.iter().map(|p| p.3.clone()).collect();
+        self.append_journal(&tx.digest, &tx.intent, Outcome::Applied, &tx.provenance, paths, preimages, postimages);
         Outcome::Applied
     }
 
-    fn rollback(&mut self, snapshot: &[(PathBuf, Option<Vec<u8>>)], applied: usize, digest: &str, intent: &str, provenance: &str, reason: &str) {
-        for (full, prior) in snapshot.iter().take(applied) {
-            match prior {
-                Some(bytes) => { let _ = fs::write(full, bytes); }
-                None => { let _ = fs::remove_file(full); }
-            }
+    fn rollback(
+        &mut self,
+        prepared: &[(PathBuf, PathBuf, FileState, FileState)],
+        applied: usize,
+        digest: &str,
+        intent: &str,
+        provenance: &str,
+        reason: &str,
+    ) {
+        for (_, full, pre, _) in prepared.iter().take((applied + 1).min(prepared.len())) {
+            let _ = Self::restore_state(full, pre);
         }
-        self.append_journal(digest, intent, Outcome::RolledBack { reason: reason.to_string() }, provenance, vec![]);
+        self.append_journal(digest, intent, Outcome::RolledBack { reason: reason.to_string() }, provenance, vec![], vec![], vec![]);
     }
 
     /// List the journal. The truth (I3).
@@ -249,30 +458,98 @@ impl TxLayer {
         &self.journal.entries
     }
 
-    /// Revert the most recent applied transaction by re-applying its inverse.
-    /// The inverse removes every path the transaction wrote. A revert that
-    /// finds nothing to remove is still a successful revert.
+    /// Revert the most recent applied transaction by restoring its pre-images.
     pub fn revert_last(&mut self) -> Outcome {
-        let last = self.journal.entries.iter().rev().find(|e| e.outcome == Outcome::Applied);
-        let last = match last { Some(e) => e, None => return Outcome::Refused { reason: "nothing to revert".into() } };
-        let intent = last.intent.clone();
-        let prov = last.provenance.clone();
-        // Inverse: remove every path the transaction touched.
-        let ops: Vec<Op> = last.paths.iter().map(|p| Op::Remove { path: p.clone() }).collect();
-        let tx = Transaction::new(format!("revert: {intent}"), vec![], ops, None, prov.clone());
+        let last = match self.journal.entries.iter().rev().find(|e| e.outcome == Outcome::Applied).cloned() {
+            Some(e) => e,
+            None => return Outcome::Refused { reason: "nothing to revert".into() },
+        };
+        let mut ops: Vec<Op> = Vec::new();
+        if last.preimages.len() == last.paths.len() && !last.preimages.is_empty() {
+            for (p, pre) in last.paths.iter().zip(last.preimages.iter()) {
+                match pre {
+                    FileState::Absent => {
+                        if let Ok((_, full)) = Self::resolve_path(&self.root, p) {
+                            if fs::symlink_metadata(&full).is_ok() {
+                                ops.push(Op::Remove { path: p.clone() });
+                            }
+                        }
+                    }
+                    FileState::File { content } => ops.push(Op::Write { path: p.clone(), content: content.clone() }),
+                    FileState::Dir => ops.push(Op::Mkdir { path: p.clone() }),
+                }
+            }
+        } else {
+            // Legacy entries without pre-images: best effort removal.
+            ops = last.paths.iter().map(|p| Op::Remove { path: p.clone() }).collect();
+        }
+        if ops.is_empty() {
+            return Outcome::Applied;
+        }
+        let tx = Transaction::new(format!("revert: {}", last.intent), vec![], ops, None, last.provenance.clone());
         match self.apply(&tx) {
             Outcome::RolledBack { .. } => {
-                // Nothing existed to remove; the inverse already holds.
-                self.append_journal(&tx.digest, &tx.intent, Outcome::Applied, &prov, vec![]);
+                self.append_journal(&tx.digest, &tx.intent, Outcome::Applied, &tx.provenance, vec![], vec![], vec![]);
                 Outcome::Applied
             }
             other => other,
         }
     }
 
+    fn expected_states(&self) -> BTreeMap<PathBuf, FileState> {
+        let mut expected = BTreeMap::new();
+        for e in &self.journal.entries {
+            if e.outcome == Outcome::Applied && e.postimages.len() == e.paths.len() {
+                for (p, post) in e.paths.iter().zip(e.postimages.iter()) {
+                    expected.insert(p.clone(), post.clone());
+                }
+            }
+        }
+        expected
+    }
 
+    /// Compare the journal's latest post-images with the filesystem (I3).
+    pub fn journal_issues(&self) -> Vec<String> {
+        let mut issues = Vec::new();
+        for (rel, want) in self.expected_states() {
+            match Self::resolve_path(&self.root, &rel) {
+                Ok((_, full)) => match Self::capture_state(&full) {
+                    Ok(actual) if actual == want => {}
+                    Ok(_) => issues.push(format!("{}: journal disagrees with disk", rel.display())),
+                    Err(e) => issues.push(format!("{}: {e}", rel.display())),
+                },
+                Err(e) => issues.push(format!("{}: {e}", rel.display())),
+            }
+        }
+        issues
+    }
+
+    /// I3 reconciliation: restore any path where the system disagrees with the journal.
+    pub fn reconcile(&mut self) -> Outcome {
+        let expected = self.expected_states();
+        let mut ops: Vec<Op> = Vec::new();
+        for (rel, want) in expected {
+            let full = match Self::resolve_path(&self.root, &rel) {
+                Ok((_, f)) => f,
+                Err(_) => continue,
+            };
+            let actual = Self::capture_state(&full).unwrap_or(FileState::Absent);
+            if actual == want {
+                continue;
+            }
+            match want {
+                FileState::File { content } => ops.push(Op::Write { path: rel, content }),
+                FileState::Dir => ops.push(Op::Mkdir { path: rel }),
+                FileState::Absent => ops.push(Op::Remove { path: rel }),
+            }
+        }
+        if ops.is_empty() {
+            return Outcome::Applied;
+        }
+        let tx = Transaction::new("reconcile journal with system", vec![], ops, None, "system:reconcile");
+        self.apply(&tx)
+    }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -346,5 +623,101 @@ mod tests {
         drop(txl);
         let txl2 = TxLayer::new(&root, root.join("journal.json")).load();
         assert_eq!(txl2.list().len(), 1);
+    }
+
+    #[test]
+    fn unsafe_paths_are_refused() {
+        let root = tmp("safe");
+        let outside = root.parent().unwrap().join("marta-escape-sentinel.txt");
+        let _ = fs::remove_file(&outside);
+        let mut txl = TxLayer::new(&root, root.join("journal.json"));
+
+        let abs = Transaction::new("abs", vec![], vec![Op::Write { path: "/tmp/marta-abs-escape".into(), content: b"x".to_vec() }], None, "t");
+        assert!(matches!(txl.apply(&abs), Outcome::Refused { .. }));
+        assert!(!Path::new("/tmp/marta-abs-escape").exists());
+
+        let parent = Transaction::new("parent", vec![], vec![Op::Write { path: "../marta-escape-sentinel.txt".into(), content: b"x".to_vec() }], None, "t");
+        assert!(matches!(txl.apply(&parent), Outcome::Refused { .. }));
+        assert!(!outside.exists());
+
+        #[cfg(unix)]
+        {
+            let out_dir = tmp("safe-outside");
+            let link = root.join("link");
+            let _ = std::os::unix::fs::symlink(&out_dir, &link);
+            let sym = Transaction::new("sym", vec![], vec![Op::Write { path: "link/evil.txt".into(), content: b"x".to_vec() }], None, "t");
+            assert!(matches!(txl.apply(&sym), Outcome::Refused { .. }));
+            assert!(!out_dir.join("evil.txt").exists());
+        }
+
+        let ok = Transaction::new("ok", vec![], vec![Op::Write { path: "nested/ok.txt".into(), content: b"ok".to_vec() }], None, "t");
+        assert_eq!(txl.apply(&ok), Outcome::Applied);
+        assert_eq!(fs::read_to_string(root.join("nested/ok.txt")).unwrap(), "ok");
+    }
+
+    #[test]
+    fn revert_restores_preimages() {
+        let root = tmp("revert");
+        fs::write(root.join("old.txt"), b"before").unwrap();
+        let mut txl = TxLayer::new(&root, root.join("journal.json"));
+
+        let overwrite = Transaction::new("overwrite", vec![], vec![Op::Write { path: "old.txt".into(), content: b"after".to_vec() }], None, "t");
+        assert_eq!(txl.apply(&overwrite), Outcome::Applied);
+        assert_eq!(txl.revert_last(), Outcome::Applied);
+        assert_eq!(fs::read_to_string(root.join("old.txt")).unwrap(), "before");
+
+        let create = Transaction::new("create", vec![], vec![Op::Write { path: "new.txt".into(), content: b"new".to_vec() }], None, "t");
+        assert_eq!(txl.apply(&create), Outcome::Applied);
+        assert_eq!(txl.revert_last(), Outcome::Applied);
+        assert!(!root.join("new.txt").exists());
+
+        let remove = Transaction::new("remove", vec![], vec![Op::Remove { path: "old.txt".into() }], None, "t");
+        assert_eq!(txl.apply(&remove), Outcome::Applied);
+        assert_eq!(txl.revert_last(), Outcome::Applied);
+        assert_eq!(fs::read_to_string(root.join("old.txt")).unwrap(), "before");
+    }
+
+    #[test]
+    fn torn_journal_tail_keeps_valid_prefix() {
+        let root = tmp("torn");
+        let jp = root.join("journal.json");
+        let mut txl = TxLayer::new(&root, jp.clone());
+        assert_eq!(txl.apply(&Transaction::new("one", vec![], vec![Op::Write { path: "a.txt".into(), content: b"1".to_vec() }], None, "t")), Outcome::Applied);
+        assert_eq!(txl.apply(&Transaction::new("two", vec![], vec![Op::Write { path: "b.txt".into(), content: b"2".to_vec() }], None, "t")), Outcome::Applied);
+        drop(txl);
+        let mut f = OpenOptions::new().append(true).open(&jp).unwrap();
+        writeln!(f, "{{\"seq\":3,\"digest\":\"broken").unwrap();
+        drop(f);
+
+        let mut restored = TxLayer::new(&root, jp.clone()).load();
+        assert_eq!(restored.list().len(), 2);
+        assert!(restored.journal_warning().is_some());
+        assert_eq!(restored.apply(&Transaction::new("three", vec![], vec![Op::Write { path: "c.txt".into(), content: b"3".to_vec() }], None, "t")), Outcome::Applied);
+        let reloaded = TxLayer::new(&root, jp).load();
+        assert_eq!(reloaded.list().len(), 3);
+    }
+
+    #[test]
+    fn corrupt_journal_reports_warning() {
+        let root = tmp("corrupt");
+        let jp = root.join("journal.json");
+        fs::write(&jp, b"not a journal at all").unwrap();
+        let txl = TxLayer::new(&root, jp).load();
+        assert!(txl.list().is_empty());
+        assert!(txl.journal_warning().is_some());
+    }
+
+    #[test]
+    fn reconcile_reverts_divergence() {
+        let root = tmp("reconcile");
+        let mut txl = TxLayer::new(&root, root.join("journal.json"));
+        let tx = Transaction::new("write", vec![], vec![Op::Write { path: "state.txt".into(), content: b"journal".to_vec() }], None, "t");
+        assert_eq!(txl.apply(&tx), Outcome::Applied);
+        assert!(txl.journal_issues().is_empty());
+        fs::write(root.join("state.txt"), b"tampered").unwrap();
+        assert_eq!(txl.journal_issues().len(), 1);
+        assert_eq!(txl.reconcile(), Outcome::Applied);
+        assert_eq!(fs::read_to_string(root.join("state.txt")).unwrap(), "journal");
+        assert!(txl.journal_issues().is_empty());
     }
 }

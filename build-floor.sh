@@ -5,7 +5,7 @@ set -euo pipefail
 
 FLOOR=/opt/marta/floor
 IMG=/opt/marta/floor.raw
-KVER=6.12.117+deb13-amd64
+REPO_DIR=$(cd "$(dirname "$0")" && pwd)
 
 # 1. Rootfs
 if [ ! -d "$FLOOR/etc" ]; then
@@ -13,17 +13,34 @@ if [ ! -d "$FLOOR/etc" ]; then
   debootstrap --variant=minbase trixie "$FLOOR" http://deb.debian.org/debian
 fi
 
-# 2. Kernel + modules
-apt-get install -y -qq linux-image-amd64 initramfs-tools kmod >/dev/null
-cp "/lib/modules/$KVER/vmlinuz" "$FLOOR/boot/vmlinuz" 2>/dev/null || true
+# 2. Kernel + modules (derive KVER from what is actually installed)
+apt-get install -y -qq linux-image-amd64 initramfs-tools kmod grub-pc-bin grub-efi-amd64-bin grub2-common dosfstools >/dev/null
+KVER=$(ls /lib/modules/ | grep -E 'deb13-amd64$' | sort -V | tail -1)
+cp "/boot/vmlinuz-$KVER" "$FLOOR/boot/vmlinuz"
+cp "/boot/config-$KVER" "$FLOOR/boot/config-$KVER"
+mkdir -p "$FLOOR/lib/modules"
+cp -a "/lib/modules/$KVER" "$FLOOR/lib/modules/"
 echo "$KVER" > "$FLOOR/boot/kver"
 
 # 3. Image (raw, not qcow2 â€” mkfs cannot see qcow2's virtual size)
+rm -f "$IMG"
 truncate -s 8G "$IMG"
-mkfs.ext2 -q -F "$IMG"
-mount -o loop "$IMG" /mnt/floor
+sfdisk --quiet "$IMG" <<'EOF'
+label: gpt
+start=2048, size=2048, type=21686148-6449-6E6F-744E-656564454649
+start=4096, size=131072, type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
+type=0FC63DAF-8483-4772-8E79-3D69D8477DE4
+EOF
+LOOP=$(losetup -f --show -P "$IMG")
+ESP_DEV="${LOOP}p2"
+ROOT_DEV="${LOOP}p3"
+mkfs.vfat -F 32 -n MARTAEFI "$ESP_DEV" >/dev/null
+mkfs.ext2 -q -F -L marta-root "$ROOT_DEV"
+ROOT_UUID=$(blkid -s UUID -o value "$ROOT_DEV")
+mkdir -p /mnt/floor /mnt/floor-esp
+mount "$ROOT_DEV" /mnt/floor
+mount "$ESP_DEV" /mnt/floor-esp
 cp -a "$FLOOR/." /mnt/floor/
-rm -rf /mnt/floor/var/lib/apt/lists/* /mnt/floor/var/cache/apt/*
 
 # 4. Init + recovery shell
 # Bare-metal drivers: the same image must boot on real hardware, not just QEMU.
@@ -31,74 +48,149 @@ rm -rf /mnt/floor/var/lib/apt/lists/* /mnt/floor/var/cache/apt/*
 mount --bind /dev /mnt/floor/dev
 mount -t proc proc /mnt/floor/proc
 mount -t sysfs sys /mnt/floor/sys
+cp /etc/resolv.conf /mnt/floor/etc/resolv.conf
 chroot /mnt/floor /bin/bash -c "
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod >/dev/null
   ln -sf /lib/systemd/systemd /sbin/init
   printf 'virtio\nvirtio_blk\nvirtio_pci\next2\nahci\nnvme\nsd_mod\nusb_storage\ne1000\nigc\n' > /etc/initramfs-tools/modules
   update-initramfs -c -k $KVER
-  sed -i 's/^root:\*:/' /etc/shadow
+  sed -i 's/^root:\*:/root::/' /etc/shadow
 "
-# Recovery shell on both the serial port and the real console, so I2 holds
-# on bare metal where ttyS0 may not exist.
-cat > /mnt/floor/etc/systemd/system/marta-rescue.service <<'EOF'
-[Unit]
-Description=marta recovery shell (no password, no network)
-DefaultDependencies=no
-After=local-fs.target
-
-[Service]
-ExecStart=-/sbin/getty 115200 ttyS0
-StandardInput=tty
-StandardOutput=tty
-
-[Install]
-WantedBy=sysinit.target
-EOF
-cat > /mnt/floor/etc/systemd/system/marta-rescue-console.service <<'EOF'
-[Unit]
-Description=marta recovery shell on the real console (bare metal)
-DefaultDependencies=no
-After=local-fs.target
-
-[Service]
-ExecStart=-/sbin/getty 115200 tty1
-StandardInput=tty
-StandardOutput=tty
-
-[Install]
-WantedBy=sysinit.target
-EOF
-ln -sf /etc/systemd/system/marta-rescue.service /mnt/floor/etc/systemd/system/sysinit.target.wants/marta-rescue.service
-ln -sf /etc/systemd/system/marta-rescue-console.service /mnt/floor/etc/systemd/system/sysinit.target.wants/marta-rescue-console.service
+rm -rf /mnt/floor/var/lib/apt/lists/* /mnt/floor/var/cache/apt/* /mnt/floor/etc/resolv.conf
+# Recovery shell (I2): the stock Debian getty@tty1 and serial-getty@ttyS0 logins
+# are passwordless because root's password is empty. Do not add extra gettys on
+# those ttys; they would fight the stock ones for the console.
 
 # 4b. Ship the marta CLI and daemon into the floor, run the daemon at boot.
-if [ -x /mnt/c/Users/gamin/linux-ai/tx/target/release/marta ]; then
-  install -m755 /mnt/c/Users/gamin/linux-ai/tx/target/release/marta /mnt/floor/usr/local/bin/marta
-  install -m755 /mnt/c/Users/gamin/linux-ai/tx/target/release/daemon /mnt/floor/usr/local/bin/marta-daemon
+if [ ! -x "$REPO_DIR/tx/target/release/marta" ] && command -v cargo >/dev/null 2>&1; then
+  (cd "$REPO_DIR/tx" && cargo build --release >/dev/null 2>&1) || true
+fi
+if [ -x "$REPO_DIR/tx/target/release/marta" ]; then
+  install -m755 "$REPO_DIR/tx/target/release/marta" /mnt/floor/usr/local/bin/marta
+  install -m755 "$REPO_DIR/tx/target/release/daemon" /mnt/floor/usr/local/bin/marta-daemon
+  if [ -x /usr/local/bin/ollama ]; then
+    install -m755 /usr/local/bin/ollama /mnt/floor/usr/local/bin/ollama
+    if [ -d /usr/local/lib/ollama ]; then
+      mkdir -p /mnt/floor/usr/local/lib/ollama
+      for f in /usr/local/lib/ollama/*; do
+        case "$(basename "$f")" in cuda_v12|cuda_v13) continue ;; esac
+        cp -a "$f" /mnt/floor/usr/local/lib/ollama/
+      done
+    fi
+    # Bundle the reduced-tier model (qwen2.5:0.5b) for CPU/weak hardware.
+    SMALL_ROOT=""
+    for mroot in "${MARTA_OLLAMA_MODELS:-}" /usr/share/ollama/.ollama/models /root/.ollama/models; do
+      if [ -n "$mroot" ] && [ -f "$mroot/manifests/registry.ollama.ai/library/qwen2.5/0.5b" ]; then
+        SMALL_ROOT="$mroot"
+        break
+      fi
+    done
+    if [ -n "$SMALL_ROOT" ]; then
+      mkdir -p /mnt/floor/root/.ollama/models/manifests/registry.ollama.ai/library/qwen2.5 /mnt/floor/root/.ollama/models/blobs /mnt/floor/root/.ollama/models/metadata
+      cp "$SMALL_ROOT/manifests/registry.ollama.ai/library/qwen2.5/0.5b" /mnt/floor/root/.ollama/models/manifests/registry.ollama.ai/library/qwen2.5/0.5b
+      for d in $(grep -o 'sha256:[0-9a-f]*' "$SMALL_ROOT/manifests/registry.ollama.ai/library/qwen2.5/0.5b" | cut -d: -f2 | sort -u); do
+        if [ -f "$SMALL_ROOT/blobs/sha256-$d" ]; then cp -a "$SMALL_ROOT/blobs/sha256-$d" /mnt/floor/root/.ollama/models/blobs/; fi
+        if [ -f "$SMALL_ROOT/metadata/sha256-$d.json" ]; then cp -a "$SMALL_ROOT/metadata/sha256-$d.json" /mnt/floor/root/.ollama/models/metadata/; fi
+      done
+    fi
+    cat > /mnt/floor/etc/systemd/system/ollama.service <<'EOF'
+[Unit]
+Description=ollama local model server
+After=local-fs.target
+
+[Service]
+Environment=HOME=/root
+Environment=OLLAMA_HOST=127.0.0.1:11434
+ExecStart=/usr/local/bin/ollama serve
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    ln -sf /etc/systemd/system/ollama.service /mnt/floor/etc/systemd/system/multi-user.target.wants/ollama.service
+  fi
+  if [ -x "$REPO_DIR/tx/target/release/watchdog" ]; then
+    install -m755 "$REPO_DIR/tx/target/release/watchdog" /mnt/floor/usr/local/bin/marta-watchdog
+    cat > /mnt/floor/etc/systemd/system/marta-watchdog.service <<'EOF'
+[Unit]
+Description=marta journal reconciliation (I3)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/marta-watchdog /var/lib/marta
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    cat > /mnt/floor/etc/systemd/system/marta-watchdog.timer <<'EOF'
+[Unit]
+Description=marta watchdog timer (I3 reconciliation)
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=5min
+Unit=marta-watchdog.service
+
+[Install]
+WantedBy=timers.target
+EOF
+    ln -sf /etc/systemd/system/marta-watchdog.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-watchdog.service
+    ln -sf /etc/systemd/system/marta-watchdog.timer /mnt/floor/etc/systemd/system/timers.target.wants/marta-watchdog.timer
+  fi
   cat > /mnt/floor/etc/systemd/system/marta-daemon.service <<'EOF'
 [Unit]
 Description=marta control plane (utterance -> transaction -> journal)
 After=local-fs.target
+Before=marta-watchdog.service
 
 [Service]
 ExecStart=/usr/local/bin/marta-daemon
-Restart=on-failure
+Restart=always
+RestartSec=2
 
 [Install]
 WantedBy=multi-user.target
 EOF
   ln -sf /etc/systemd/system/marta-daemon.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-daemon.service
 fi
+rm -f "$FLOOR"/boot/initrd.img-*
+cp "/mnt/floor/boot/initrd.img-$KVER" "$FLOOR/boot/"
+
+# 4c. Bootloader: GRUB for BIOS (i386-pc) and UEFI (x86_64-efi).
+mkdir -p /mnt/floor/boot/grub
+cat > /mnt/floor/boot/grub/grub.cfg <<EOF
+set default=0
+set timeout=1
+menuentry "Marta Dworak" {
+  search --no-floppy --fs-uuid --set=root $ROOT_UUID
+  linux /boot/vmlinuz root=UUID=$ROOT_UUID rw console=ttyS0,115200n8 console=tty0
+  initrd /boot/initrd.img-$KVER
+}
+EOF
+grub-install --target=i386-pc \
+  --boot-directory=/mnt/floor/boot \
+  --modules="part_gpt ext2 search search_fs_uuid linux normal configfile echo" \
+  "$LOOP"
+grub-install --target=x86_64-efi \
+  --efi-directory=/mnt/floor-esp \
+  --boot-directory=/mnt/floor/boot \
+  --removable --no-nvram \
+  --modules="part_gpt fat ext2 search search_fs_uuid linux normal configfile echo"
+mkdir -p /mnt/floor-esp/EFI/BOOT
+cp /mnt/floor/boot/grub/grub.cfg /mnt/floor-esp/EFI/BOOT/grub.cfg
 umount /mnt/floor/sys /mnt/floor/proc /mnt/floor/dev
+umount /mnt/floor-esp
 sync
 umount /mnt/floor
+losetup -d "$LOOP"
 sync
 
-# 5. Boot it
-qemu-system-x86_64 \
-  -kernel "$FLOOR/boot/vmlinuz" \
-  -initrd "$FLOOR/boot/initrd.img-$KVER" \
-  -append "console=ttyS0 root=/dev/vda rw panic=-1" \
+# 5. Boot it from the disk (real GRUB chain, no -kernel) in QEMU
+KVM=""
+if [ -w /dev/kvm ]; then KVM="-enable-kvm -cpu host"; fi
+qemu-system-x86_64 $KVM \
   -drive file="$IMG",if=virtio,format=raw \
-  -nographic -no-reboot -m 2G -smp 4
-echo "FLOOR BUILT â€” Ctrl-A X to exit QEMU"
+  -boot c -nographic -no-reboot -m 2G -smp 4
+echo "FLOOR BUILT — Ctrl-A X to exit QEMU"

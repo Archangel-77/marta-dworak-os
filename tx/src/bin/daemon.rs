@@ -1,55 +1,198 @@
-//! marta-daemon — the control plane. Wires the resolver to the floor's
-//! journal so a live utterance becomes a live transaction (SPEC §7 step 9).
+//! marta-daemon — the persistent control plane.
 //!
-//! The loop: utterance -> resolver -> Transaction -> transaction layer ->
-//! journal. The model never touches the machine (I1); the journal is the
-//! truth (I3); the floor boots without this daemon (I2).
+//! Boots without the model and stays supervised (I2). Utterances wait in a
+//! queue while the model is unavailable and replay in order when it returns.
+//! Every resolution reads journal context back into the prompt; bind/assert
+//! persist and replay at boot; resolve is read-only.
 
-use marta_dworak_tx::resolver::Resolver;
 use marta_dworak_tx::gate::Gate;
+use marta_dworak_tx::journal::PersonJournals;
 use marta_dworak_tx::mode::Mode;
-use marta_dworak_tx::variance::VarianceRecord;
+use marta_dworak_tx::persist::Persist;
+use marta_dworak_tx::resolver::{find_match, Resolver};
+use marta_dworak_tx::variance::VarianceLog;
 use marta_dworak_tx::{Outcome, TxLayer};
 use std::env;
+use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+struct Control {
+    root: PathBuf,
+    txl: TxLayer,
+    gate: Arc<Gate>,
+    persist: Persist,
+    variance: VarianceLog,
+}
+
+impl Control {
+    fn journal_context(&self) -> String {
+        let entries = self.txl.list();
+        let start = entries.len().saturating_sub(20);
+        entries[start..]
+            .iter()
+            .map(|e| format!("#{} {:?}: {} ({})", e.seq, e.outcome, e.intent, e.provenance))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Process one utterance. Returns false when the model is unavailable
+    /// (the caller keeps the intent queued for replay).
+    fn process(&mut self, utterance: &str) -> bool {
+        let _guard = self.gate.enter();
+        let mode = Mode::boot_mode(&self.root);
+        let resolver = Resolver::new(mode.model_name());
+        if !resolver.model_available() {
+            return false;
+        }
+        let context = self.journal_context();
+        let p = match resolver.resolve_with_context(utterance, &context) {
+            Some(p) => p,
+            None => {
+                println!("I could not read that — no transaction");
+                return true;
+            }
+        };
+        if !mode.vocabulary().contains(&p.construct.as_str()) {
+            println!("I refused: '{}' is not legal in this mode", p.construct);
+            return true;
+        }
+        if let Some(c) = p.confidence {
+            if c < 0.5 {
+                println!("One question: did you mean to {}? Taking the most probable reading.", p.construct);
+            }
+        }
+        let varied = self.variance.record(utterance, &p.construct);
+        self.variance.save(self.root.join("variance.json"));
+        if varied {
+            println!("I resolved that differently this time");
+        }
+        match p.construct.as_str() {
+            "resolve" => {
+                let query = p.path.clone().unwrap_or_else(|| utterance.to_string());
+                match find_match(&self.root, &query) {
+                    Some(path) => println!("resolved: {}", path.strip_prefix(&self.root).unwrap_or(&path).display()),
+                    None => println!("I found no match for that description"),
+                }
+                return true;
+            }
+            "bind" => {
+                let name = match p.path.clone() { Some(n) if !n.trim().is_empty() => n, _ => { println!("I refused: bind needs a name"); return true; } };
+                let value = p.content.clone().unwrap_or_default();
+                let tx = self.persist.bind(name.clone(), value);
+                match self.txl.apply(&tx) {
+                    Outcome::Applied => {
+                        self.persist.save(self.root.join("persist.json"));
+                        println!("done — bound {name}");
+                    }
+                    other => println!("I refused: {other:?}"),
+                }
+                return true;
+            }
+            "assert" => {
+                let rule = p.content.clone().or_else(|| p.path.clone()).unwrap_or_default();
+                if rule.trim().is_empty() { println!("I refused: assert needs a rule"); return true; }
+                let tx = self.persist.assert(rule.clone());
+                match self.txl.apply(&tx) {
+                    Outcome::Applied => {
+                        self.persist.save(self.root.join("persist.json"));
+                        println!("done — asserted {rule}");
+                    }
+                    other => println!("I refused: {other:?}"),
+                }
+                return true;
+            }
+            _ => {}
+        }
+        let tx = resolver.to_transaction(&p);
+        if tx.ops.is_empty() {
+            println!("I have no operation for that — no transaction");
+            return true;
+        }
+        if mode.confirm_irreversible() && tx.cost.is_some() {
+            println!("confirmation required in reduced mode: {}", tx.cost.clone().unwrap_or_default());
+            return true;
+        }
+        match self.txl.apply(&tx) {
+            Outcome::Applied => println!("done — the journal holds {} entries", self.txl.list().len()),
+            Outcome::Refused { reason } => println!("I refused: {reason}"),
+            Outcome::RolledBack { reason } => println!("I rolled it back: {reason}"),
+        }
+        true
+    }
+}
 
 fn main() {
     let args: Vec<String> = env::args().collect();
-    let utterance = args.get(1).cloned().unwrap_or_else(|| {
-        "write the word hello into note.txt".to_string()
-    });
-    let root = PathBuf::from(args.get(2).cloned().unwrap_or_else(|| "/var/lib/marta".into()));
-    let _ = std::fs::create_dir_all(&root);
+    let once = args.get(1).cloned();
+    let root = PathBuf::from(
+        args.get(2)
+            .cloned()
+            .or_else(|| env::var("MARTA_ROOT").ok())
+            .unwrap_or_else(|| "/var/lib/marta".into()),
+    );
+    let _ = fs::create_dir_all(&root);
 
-    let resolver = Resolver::new("qwen2.5:7b-instruct-q4_K_M");
-    let mut txl = TxLayer::new(&root, root.join("journal.json")).load();
-    let gate = Arc::new(Gate::new());
-
-    // Mode tier: read from wizard.conf if present, else Full.
-    let tier = std::fs::read_to_string(root.join("wizard.conf"))
-        .ok()
-        .and_then(|c| c.lines().find_map(|l| l.strip_prefix("mode=")).map(|s| s.to_string()))
-        .unwrap_or_else(|| "normal".into());
-    let mode = Mode::from_tier(&tier);
+    let mode = Mode::boot_mode(&root);
     println!("{}", mode.announce());
 
-    println!("you said: {utterance}");
-    // Serialize: one transaction at a time (SPEC §6.3).
-    let _guard = gate.enter();
-    match resolver.resolve(&utterance) {
-        None => println!("I could not read that — no transaction"),
-        Some(p) => {
-            let tx = resolver.to_transaction(&p);
-            println!("I will {} — {} step(s)", p.construct, tx.ops.len());
-            // Variance: record how this utterance resolved (SPEC §6.5).
-            let vr = VarianceRecord::new(&utterance).record(&p.construct);
-            if vr.varied { println!("I resolved that differently this time"); }
-            match txl.apply(&tx) {
-                Outcome::Applied => println!("done — the journal holds {} entries", txl.list().len()),
-                Outcome::Refused { reason } => println!("I refused: {reason}"),
-                Outcome::RolledBack { reason } => println!("I rolled it back: {reason}"),
+    let jp = PersonJournals::default_path(&root);
+    let mut txl = TxLayer::new(&root, &jp).load();
+    if let Some(w) = txl.journal_warning() {
+        eprintln!("journal: {w}");
+    }
+    if once.is_none() {
+        if let Outcome::Applied = txl.reconcile() {
+            // reconcile is a no-op when the journal and disk already agree
+        }
+    }
+    let persist = Persist::load(root.join("persist.json"));
+    if once.is_none() {
+        for tx in persist.replay() {
+            let _ = txl.apply(&tx);
+        }
+    }
+
+    let mut ctx = Control {
+        root: root.clone(),
+        txl,
+        gate: Arc::new(Gate::new()),
+        persist,
+        variance: VarianceLog::load(root.join("variance.json")),
+    };
+
+    if let Some(u) = once {
+        if !ctx.process(&u) {
+            println!("I could not read that — no transaction");
+        }
+        return;
+    }
+
+    let queue_path = root.join("queue.jsonl");
+    loop {
+        let queued: Vec<String> = fs::read_to_string(&queue_path)
+            .unwrap_or_default()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let mode = Mode::boot_mode(&root);
+        let resolver = Resolver::new(mode.model_name());
+        if !queued.is_empty() && resolver.model_available() {
+            let mut remaining = Vec::new();
+            for u in queued {
+                if !ctx.process(&u) {
+                    remaining.push(u);
+                }
+            }
+            let tmp = queue_path.with_extension("tmp");
+            let data = if remaining.is_empty() { String::new() } else { remaining.join("\n") + "\n" };
+            if fs::write(&tmp, data).is_ok() {
+                let _ = fs::rename(&tmp, &queue_path);
             }
         }
+        thread::sleep(Duration::from_secs(2));
     }
 }

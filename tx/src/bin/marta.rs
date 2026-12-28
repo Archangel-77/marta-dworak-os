@@ -1,6 +1,16 @@
 // marta — the one command surface of the OS.
-// Subcommands: wizard, help, mode, revert, log, upgrade, why.
+// Subcommands: wizard, help, mode, revert, log, upgrade, uninstall, why.
+use marta_dworak_tx::gate::Gate;
+use marta_dworak_tx::journal::PersonJournals;
+use marta_dworak_tx::mode::Mode;
+use marta_dworak_tx::persist::Persist;
+use marta_dworak_tx::resolver::{find_match, Resolver};
+use marta_dworak_tx::variance::VarianceLog;
+use marta_dworak_tx::{Outcome, TxLayer};
 use std::env;
+use std::fs;
+use std::io::{BufRead, Write};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -33,29 +43,108 @@ fn main() -> ExitCode {
     }
 }
 
+fn queue_utterance(root: &std::path::Path, utterance: &str) {
+    let qp = root.join("queue.jsonl");
+    if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(qp) {
+        let _ = writeln!(f, "{utterance}");
+    }
+}
+
+fn journal_context(txl: &TxLayer) -> String {
+    let entries = txl.list();
+    let start = entries.len().saturating_sub(20);
+    entries[start..]
+        .iter()
+        .map(|e| format!("#{} {:?}: {} ({})", e.seq, e.outcome, e.intent, e.provenance))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn talk() {
-    // Default: read utterances from stdin and run the daemon loop on each.
-    use std::io::BufRead;
     let r = root();
-    let _ = std::fs::create_dir_all(&r);
-    let resolver = marta_dworak_tx::resolver::Resolver::new("qwen2.5:7b-instruct-q4_K_M");
-    let mut txl = marta_dworak_tx::TxLayer::new(&r, r.join("journal.json")).load();
-    let gate = std::sync::Arc::new(marta_dworak_tx::gate::Gate::new());
+    let _ = fs::create_dir_all(&r);
+    let jp = PersonJournals::default_path(&r);
+    let mut txl = TxLayer::new(&r, &jp).load();
+    if let Some(w) = txl.journal_warning() {
+        eprintln!("journal: {w}");
+    }
+    let gate = Gate::new();
+    let mut persist = Persist::load(r.join("persist.json"));
+    let mut variance = VarianceLog::load(r.join("variance.json"));
+    println!("{}", Mode::boot_mode(&r).announce());
     println!("Marta Dworak: I am the OS. Speak. (ctrl-d to end)");
     let stdin = std::io::stdin();
     for line in stdin.lock().lines() {
         let utterance = match line { Ok(l) if !l.trim().is_empty() => l, _ => break };
         let _guard = gate.enter();
-        match resolver.resolve(&utterance) {
-            None => println!("I could not read that — no transaction"),
-            Some(p) => {
-                let tx = resolver.to_transaction(&p);
-                match txl.apply(&tx) {
-                    marta_dworak_tx::Outcome::Applied => println!("done — the journal holds {} entries", txl.list().len()),
-                    marta_dworak_tx::Outcome::Refused { reason } => println!("I refused: {reason}"),
-                    marta_dworak_tx::Outcome::RolledBack { reason } => println!("I rolled it back: {reason}"),
-                }
+        let mode = Mode::boot_mode(&r);
+        let resolver = Resolver::new(mode.model_name());
+        if !resolver.model_available() {
+            queue_utterance(&r, &utterance);
+            println!("The model is away — I queued that for when it returns.");
+            continue;
+        }
+        let context = journal_context(&txl);
+        let p = match resolver.resolve_with_context(&utterance, &context) {
+            Some(p) => p,
+            None => { println!("I could not read that — no transaction"); continue; }
+        };
+        if !mode.vocabulary().contains(&p.construct.as_str()) {
+            println!("I refused: '{}' is not legal in this mode", p.construct);
+            continue;
+        }
+        if let Some(c) = p.confidence {
+            if c < 0.5 {
+                println!("One question: did you mean to {}? Taking the most probable reading.", p.construct);
             }
+        }
+        if variance.record(&utterance, &p.construct) {
+            println!("I resolved that differently this time");
+        }
+        variance.save(r.join("variance.json"));
+        match p.construct.as_str() {
+            "resolve" => {
+                let query = p.path.clone().unwrap_or_else(|| utterance.clone());
+                match find_match(&r, &query) {
+                    Some(path) => println!("resolved: {}", path.strip_prefix(&r).unwrap_or(&path).display()),
+                    None => println!("I found no match for that description"),
+                }
+                continue;
+            }
+            "bind" => {
+                let name = match p.path.clone() { Some(n) if !n.trim().is_empty() => n, _ => { println!("I refused: bind needs a name"); continue; } };
+                let tx = persist.bind(name.clone(), p.content.clone().unwrap_or_default());
+                match txl.apply(&tx) {
+                    Outcome::Applied => { persist.save(r.join("persist.json")); println!("done — bound {name}"); }
+                    other => println!("I refused: {other:?}"),
+                }
+                continue;
+            }
+            "assert" => {
+                let rule = p.content.clone().or_else(|| p.path.clone()).unwrap_or_default();
+                if rule.trim().is_empty() { println!("I refused: assert needs a rule"); continue; }
+                let tx = persist.assert(rule.clone());
+                match txl.apply(&tx) {
+                    Outcome::Applied => { persist.save(r.join("persist.json")); println!("done — asserted {rule}"); }
+                    other => println!("I refused: {other:?}"),
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let tx = resolver.to_transaction(&p);
+        if tx.ops.is_empty() {
+            println!("I have no operation for that — no transaction");
+            continue;
+        }
+        if mode.confirm_irreversible() && tx.cost.is_some() {
+            println!("confirmation required in reduced mode: {}", tx.cost.clone().unwrap_or_default());
+            continue;
+        }
+        match txl.apply(&tx) {
+            Outcome::Applied => println!("done — the journal holds {} entries", txl.list().len()),
+            Outcome::Refused { reason } => println!("I refused: {reason}"),
+            Outcome::RolledBack { reason } => println!("I rolled it back: {reason}"),
         }
     }
 }
@@ -71,38 +160,48 @@ fn wizard() {
     println!("3. Mode: cautious | normal | bold (enter = normal)");
     let mut mode = String::new();
     std::io::stdin().read_line(&mut mode).ok();
+    let tier = if mode.trim().is_empty() { "normal" } else { mode.trim() };
+    if !Mode::valid_tier(tier) {
+        println!("Unknown mode '{tier}'; using normal.");
+    }
+    let tier = if Mode::valid_tier(tier) { tier } else { "normal" };
     let cfg = format!(
         "name={}\nmodel={}\nmode={}\n",
         name.trim(),
         if model.trim().is_empty() { "qwen2.5:7b-instruct-q4_K_M" } else { model.trim() },
-        if mode.trim().is_empty() { "normal" } else { mode.trim() },
+        tier,
     );
     let r = root();
-    let _ = std::fs::create_dir_all(&r);
-    let _ = std::fs::write(r.join("wizard.conf"), cfg);
+    let _ = fs::create_dir_all(&r);
+    let _ = fs::write(r.join("wizard.conf"), cfg);
     println!("Wizard done. Welcome, {}.", name.trim());
 }
 
 fn mode(args: &[String]) {
-    match args.first() {
-        Some(m) if ["cautious", "normal", "bold"].contains(&m.as_str()) =>
-            println!("mode set to {m}"),
-        _ => println!("mode: normal (set with: marta mode cautious|normal|bold)"),
+    let r = root();
+    if let Some(m) = args.first() {
+        match Mode::write_tier(&r, m) {
+            Ok(()) => println!("mode set to {m} — {}", Mode::from_tier(m).announce()),
+            Err(e) => eprintln!("marta mode: {e}"),
+        }
+    } else {
+        let tier = Mode::read_tier(&r);
+        println!("mode: {tier} — {}", Mode::from_tier(&tier).announce());
     }
 }
 
-fn root() -> std::path::PathBuf {
-    std::env::var("MARTA_ROOT").map(std::path::PathBuf::from)
+fn root() -> PathBuf {
+    std::env::var("MARTA_ROOT").map(PathBuf::from)
         .unwrap_or_else(|_| "/var/lib/marta".into())
 }
 
 fn revert() {
-    // Recovery key: the journal is the source of truth; revert_last re-applies its inverse.
     let r = root();
-    let mut tx = marta_dworak_tx::TxLayer::new(&r, r.join("journal.json")).load();
+    let jp = PersonJournals::default_path(&r);
+    let mut tx = TxLayer::new(&r, &jp).load();
     match tx.revert_last() {
-        marta_dworak_tx::Outcome::Applied { .. } => println!("revert: undone the last transaction"),
-        marta_dworak_tx::Outcome::Refused { reason } => println!("revert: {reason}"),
+        Outcome::Applied => println!("revert: undone the last transaction"),
+        Outcome::Refused { reason } => println!("revert: {reason}"),
         other => println!("revert: {other:?}"),
     }
 }
@@ -110,7 +209,8 @@ fn revert() {
 fn log(args: &[String]) {
     let n = args.first().and_then(|s| s.parse::<usize>().ok()).unwrap_or(10);
     let r = root();
-    let tx = marta_dworak_tx::TxLayer::new(&r, r.join("journal.json")).load();
+    let jp = PersonJournals::default_path(&r);
+    let tx = TxLayer::new(&r, &jp).load();
     let entries = tx.list();
     let start = entries.len().saturating_sub(n);
     if entries.is_empty() {
@@ -127,41 +227,47 @@ fn upgrade(args: &[String]) {
     let cur = r.join("floor.raw");
     let prev = r.join("floor.prev.raw");
     let img = args.first().cloned().unwrap_or_else(|| cur.to_string_lossy().into_owned());
-    // Versioned image: keep the current one, apply the new as a transaction.
-    let mut txl = marta_dworak_tx::TxLayer::new(&r, r.join("journal.json")).load();
+    let jp = PersonJournals::default_path(&r);
+    let mut txl = TxLayer::new(&r, &jp).load();
     if cur.exists() {
-        let _ = std::fs::rename(&cur, &prev);
+        let _ = fs::rename(&cur, &prev);
     }
     if std::path::Path::new(&img).exists() {
-        let _ = std::fs::rename(&img, &cur);
-        // Record the upgrade as a transaction in the journal.
+        let _ = fs::rename(&img, &cur);
         let tx = marta_dworak_tx::Transaction::new(
             format!("upgrade: {img}"), vec![], vec![], None, "marta:upgrade".to_string());
         match txl.apply(&tx) {
-            marta_dworak_tx::Outcome::Applied => println!("upgrade: {img} applied; previous kept at {}", prev.display()),
+            Outcome::Applied => println!("upgrade: {img} applied; previous kept at {}", prev.display()),
             other => println!("upgrade: {other:?}"),
         }
     } else {
-        let _ = std::fs::rename(&prev, &cur);
+        let _ = fs::rename(&prev, &cur);
         println!("upgrade: {img} missing; rolled back to previous");
     }
 }
 
 fn uninstall() {
-    // Remove the OS data root and the floor images it holds.
     let r = root();
     let mut removed = 0;
-    for f in ["floor.raw", "floor.prev.raw", "wizard.conf", "journal.json"] {
+    for f in ["floor.raw", "floor.prev.raw", "wizard.conf", "persist.json", "variance.json", "queue.jsonl", "journal.json"] {
         let p = r.join(f);
-        if p.exists() { let _ = std::fs::remove_file(&p); removed += 1; }
+        if p.exists() { let _ = fs::remove_file(&p); removed += 1; }
+    }
+    if let Ok(rd) = fs::read_dir(&r) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.ends_with(".journal.json") {
+                if fs::remove_file(e.path()).is_ok() { removed += 1; }
+            }
+        }
     }
     println!("uninstall: removed {removed} file(s) from {}", r.display());
 }
 
 fn why() {
-    // Trust: show the last journal entry and its provenance.
     let r = root();
-    let tx = marta_dworak_tx::TxLayer::new(&r, r.join("journal.json")).load();
+    let jp = PersonJournals::default_path(&r);
+    let tx = TxLayer::new(&r, &jp).load();
     match tx.list().last() {
         Some(e) => println!("why: #{} {} — {} (from {})", e.seq, e.intent, format!("{:?}", e.outcome), e.provenance),
         None => println!("why: no decisions recorded yet"),

@@ -7,6 +7,8 @@
 //! can do.
 
 use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::Path;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Mode {
@@ -52,6 +54,67 @@ impl Mode {
             _ => Mode::Full,
         }
     }
+
+    pub fn valid_tier(tier: &str) -> bool {
+        matches!(tier, "cautious" | "normal" | "bold")
+    }
+
+    /// Hardware floor (SPEC §1.2): an accelerator means Full; a CPU-only
+    /// machine runs the reduced model and reduced vocabulary and says so.
+    pub fn detect_hardware() -> Mode {
+        let accel = Path::new("/dev/nvidia0").exists()
+            || Path::new("/dev/kfd").exists()
+            || Path::new("/dev/dri/renderD128").exists();
+        if accel { Mode::Full } else { Mode::Reduced }
+    }
+
+    /// Boot mode: an explicit wizard.conf wins; otherwise hardware detection.
+    pub fn boot_mode(root: impl AsRef<Path>) -> Mode {
+        let root = root.as_ref();
+        if root.join("wizard.conf").exists() {
+            Mode::from_tier(&Mode::read_tier(root))
+        } else {
+            Mode::detect_hardware()
+        }
+    }
+
+    /// The local model used by this mode tier.
+    pub fn model_name(&self) -> &'static str {
+        match self {
+            Mode::Full => "qwen2.5:7b-instruct-q4_K_M",
+            Mode::Reduced => "qwen2.5:0.5b",
+        }
+    }
+
+    /// Read the configured tier from `<root>/wizard.conf` (default normal).
+    pub fn read_tier(root: impl AsRef<Path>) -> String {
+        fs::read_to_string(root.as_ref().join("wizard.conf"))
+            .ok()
+            .and_then(|c| {
+                c.lines()
+                    .find_map(|l| l.strip_prefix("mode=").map(|s| s.trim().to_string()))
+            })
+            .filter(|t| Self::valid_tier(t))
+            .unwrap_or_else(|| "normal".into())
+    }
+
+    /// Persist the tier in `<root>/wizard.conf`, preserving other keys.
+    pub fn write_tier(root: impl AsRef<Path>, tier: &str) -> Result<(), String> {
+        if !Self::valid_tier(tier) {
+            return Err(format!("invalid mode tier: {tier}"));
+        }
+        let root = root.as_ref();
+        fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        let path = root.join("wizard.conf");
+        let old = fs::read_to_string(&path).unwrap_or_default();
+        let mut lines: Vec<String> = old
+            .lines()
+            .filter(|l| !l.starts_with("mode="))
+            .map(|l| l.to_string())
+            .collect();
+        lines.push(format!("mode={tier}"));
+        fs::write(&path, lines.join("\n") + "\n").map_err(|e| e.to_string())
+    }
 }
 
 #[cfg(test)]
@@ -80,5 +143,18 @@ mod tests {
     fn announcement_names_the_mode() {
         assert!(Mode::Reduced.announce().contains("reduced"));
         assert!(Mode::Full.announce().contains("full"));
+    }
+
+    #[test]
+    fn tier_persists_in_wizard_conf() {
+        let root = std::env::temp_dir().join("marta-mode-tier");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("wizard.conf"), "name=Ada\nmode=normal\n").unwrap();
+        Mode::write_tier(&root, "cautious").unwrap();
+        assert_eq!(Mode::read_tier(&root), "cautious");
+        let data = fs::read_to_string(root.join("wizard.conf")).unwrap();
+        assert!(data.contains("name=Ada"));
+        let _ = fs::remove_dir_all(&root);
     }
 }

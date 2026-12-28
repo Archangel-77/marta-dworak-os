@@ -19,6 +19,30 @@ impl PersonJournals {
         PersonJournals { dir: dir.as_ref().to_path_buf() }
     }
 
+    /// The active person for this process: `MARTA_USER`, else the `name=`
+    /// in `<root>/wizard.conf`, else "marta".
+    pub fn default_person(root: impl AsRef<Path>) -> String {
+        if let Ok(u) = std::env::var("MARTA_USER") {
+            if !u.trim().is_empty() {
+                return sanitize_person(u.trim());
+            }
+        }
+        if let Ok(conf) = fs::read_to_string(root.as_ref().join("wizard.conf")) {
+            if let Some(name) = conf.lines().find_map(|l| l.strip_prefix("name=").map(|s| s.trim())) {
+                if !name.is_empty() {
+                    return sanitize_person(name);
+                }
+            }
+        }
+        "marta".into()
+    }
+
+    /// Journal path for the active/default person.
+    pub fn default_path(root: impl AsRef<Path>) -> PathBuf {
+        let root = root.as_ref();
+        Self::new(root).path_for(&Self::default_person(root))
+    }
+
     /// The journal file for a person. Created on first use.
     pub fn path_for(&self, person: &str) -> PathBuf {
         self.dir.join(format!("{person}.journal.json"))
@@ -48,6 +72,14 @@ impl PersonJournals {
         out.sort();
         out
     }
+}
+
+fn sanitize_person(name: &str) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    if cleaned.trim_matches('_').is_empty() { "marta".into() } else { cleaned }
 }
 
 /// One person's journal. Append-only, like the machine journal.

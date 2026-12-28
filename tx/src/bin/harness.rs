@@ -65,6 +65,27 @@ fn main() {
     ok &= check("mkdir applies", txl3.apply(&mk) == Outcome::Applied);
     ok &= check("dir exists", r2.join("sub").is_dir());
 
+    // 6. Unsafe paths are refused and never touch the filesystem.
+    let r3 = root("safe");
+    let escape = r3.parent().unwrap().join("marta-h-escape.txt");
+    let _ = fs::remove_file(&escape);
+    let mut txl4 = TxLayer::new(&r3, r3.join("j.json"));
+    let parent = Transaction::new("escape", vec![], vec![Op::Write { path: "../marta-h-escape.txt".into(), content: b"x".to_vec() }], None, "h");
+    ok &= check("parent-dir path refused", matches!(txl4.apply(&parent), Outcome::Refused { .. }));
+    ok &= check("escape path left absent", !escape.exists());
+    let abs = Transaction::new("abs", vec![], vec![Op::Write { path: "/tmp/marta-h-abs-escape.txt".into(), content: b"x".to_vec() }], None, "h");
+    ok &= check("absolute path refused", matches!(txl4.apply(&abs), Outcome::Refused { .. }));
+    ok &= check("absolute escape left absent", !std::path::Path::new("/tmp/marta-h-abs-escape.txt").exists());
+
+    // 7. Revert restores pre-images (overwrite and remove).
+    let r4 = root("revert");
+    fs::write(r4.join("old.txt"), b"before").unwrap();
+    let mut txl5 = TxLayer::new(&r4, r4.join("j.json"));
+    let overwrite = Transaction::new("overwrite", vec![], vec![Op::Write { path: "old.txt".into(), content: b"after".to_vec() }], None, "h");
+    ok &= check("overwrite applies", txl5.apply(&overwrite) == Outcome::Applied);
+    ok &= check("revert applies", txl5.revert_last() == Outcome::Applied);
+    ok &= check("revert restores old content", fs::read_to_string(r4.join("old.txt")).unwrap() == "before");
+
     println!("\n{}", if ok { "ALL PASS" } else { "FAILURES" });
     std::process::exit(if ok { 0 } else { 1 });
 }

@@ -12,6 +12,8 @@ the design.
 | [SPEC.md](SPEC.md) | The specification — four layers, three invariants, decisions |
 | [tx/](tx/) | The Rust crate: transaction layer, resolver, persist, mode, gate, journal, variance |
 | [build-floor.sh](build-floor.sh) | Rebuilds the floor image from nothing |
+| [build-iso.sh](build-iso.sh) | Wraps the floor image into a bootable installer ISO |
+| [build-usb.sh](build-usb.sh) | Builds a GPT/FAT32 bootable USB installer image from the ISO |
 | [install.sh](install.sh) | One-command installer: floor + CLI + model + wizard |
 | [INSTALL.md](INSTALL.md) | Install and bare-metal USB instructions |
 | [PERSONA.md](PERSONA.md) | The Marta Dworak covenant persona for the model |
@@ -24,9 +26,39 @@ Inside WSL2 Debian (or any Debian 13 with root):
 bash build-floor.sh
 ```
 
-Produces `/opt/marta/floor.raw` and boots it in QEMU. The floor reaches
-`multi-user.target` with a passwordless recovery shell on ttyS0, and boots
-with no model present (invariant I2).
+Produces `/opt/marta/floor.raw` and boots it in QEMU. The image is a GPT disk
+with GRUB installed for BIOS and UEFI, so it boots directly on bare metal and
+when written by the installer ISO. The floor reaches `multi-user.target` with
+a passwordless recovery shell on ttyS0/tty1, and boots with no model present
+(invariant I2).
+
+The floor includes the `ollama` runtime service and the reduced-tier model
+`qwen2.5:0.5b` (auto-selected on CPU-only hardware). On accelerator hardware,
+pull the full model once (`ollama pull qwen2.5:7b-instruct-q4_K_M`) or place it
+in `/root/.ollama`. Without an available model, `marta-daemon` stays active and
+queues utterances for replay.
+
+## Build the installer ISO
+
+```bash
+apt-get install -y xorriso grub-pc-bin grub-efi-amd64-bin mtools
+bash build-iso.sh
+```
+
+Writes `/opt/marta/marta.iso`. The installer writes the bootable GPT floor
+image (GRUB for BIOS and UEFI) to the target disk.
+
+## Build a USB stick image
+
+```bash
+bash build-usb.sh                    # /opt/marta/marta.iso -> /opt/marta/marta-usb.img
+sudo dd if=/opt/marta/marta-usb.img of=/dev/sdX bs=4M status=progress conv=fsync
+```
+
+The USB image is GPT with a FAT32 ESP carrying GRUB (BIOS and UEFI), the
+kernel, and the installer initrd. When booted from USB, the installer skips the
+removable boot stick and writes the floor to the first internal disk; pass
+`marta.target=/dev/sdX` on the kernel command line to choose a different target.
 
 ## Build and test the crate
 

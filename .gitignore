@@ -1,4 +1,7 @@
-/target
+/target/
+target/
+tx/target/
 *.raw
 *.iso
 *.img
+*.log

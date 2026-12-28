@@ -1,0 +1,130 @@
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::Duration;
+
+fn base(name: &str) -> PathBuf {
+    let p = std::env::temp_dir().join(format!("marta-flow-{name}-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&p);
+    fs::create_dir_all(p.join("root")).unwrap();
+    p
+}
+
+fn fake_ollama(base: &Path) -> PathBuf {
+    let dir = base.join("bin");
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("ollama");
+    let script = r#"#!/bin/sh
+if [ "$1" = "list" ]; then
+  echo "NAME ID SIZE MODIFIED"
+  echo "qwen2.5:7b-instruct-q4_K_M abc 4.7 GB now"
+  echo "qwen2.5:0.5b def 397 MB now"
+  exit 0
+fi
+if [ "$1" = "run" ]; then
+  prompt=""
+  for a in "$@"; do prompt="$a"; done
+  utt="${prompt##*Utterance: }"
+  case "$utt" in
+    "write hello"*) echo '{"intent":"write hello","construct":"transact","path":"note.txt","content":"hello","cost":null,"confidence":0.9}' ;;
+    "remove note.txt"*) echo '{"intent":"remove note.txt","construct":"transact","path":"note.txt","content":null,"cost":"deletes note.txt","confidence":0.9}' ;;
+    "bind disk fast"*) echo '{"intent":"bind disk fast","construct":"bind","path":"disk","content":"fast","cost":null,"confidence":0.9}' ;;
+    "assert backup succeeds"*) echo '{"intent":"assert backup succeeds","construct":"assert","path":null,"content":"backup succeeds","cost":null,"confidence":0.9}' ;;
+    "find note"*) echo '{"intent":"find note","construct":"resolve","path":"note","content":null,"cost":null,"confidence":0.9}' ;;
+    "low confidence write"*) echo '{"intent":"low confidence write","construct":"transact","path":"low.txt","content":"x","cost":null,"confidence":0.1}' ;;
+    "write escape"*) echo '{"intent":"write escape","construct":"transact","path":"../escape.txt","content":"x","cost":null,"confidence":0.9}' ;;
+    *) echo '{"intent":"unknown","construct":"resolve","path":null,"content":null,"cost":null,"confidence":0.9}' ;;
+  esac
+  exit 0
+fi
+exit 1
+"#;
+    fs::write(&path, script).unwrap();
+    let mut perms = fs::metadata(&path).unwrap().permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(&path, perms).unwrap();
+    dir
+}
+
+fn path_with(bin: &Path) -> String {
+    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())
+}
+
+#[test]
+fn talk_runs_constructs_ambiguity_and_refuses_escape() {
+    let base = base("talk");
+    let root = base.join("root");
+    let bin = fake_ollama(&base);
+    fs::write(root.join("wizard.conf"), "mode=normal\n").unwrap();
+    fs::write(root.join("notes.txt"), b"note").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_marta"))
+        .env("MARTA_ROOT", &root)
+        .env("PATH", path_with(&bin))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    {
+        let stdin = child.stdin.as_mut().unwrap();
+        for line in [
+            "write hello",
+            "find note",
+            "bind disk fast",
+            "assert backup succeeds",
+            "low confidence write",
+            "write escape",
+            "remove note.txt",
+        ] {
+            writeln!(stdin, "{line}").unwrap();
+        }
+    }
+    let out = child.wait_with_output().unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(out.status.success(), "marta talk failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert!(!root.join("note.txt").exists(), "remove should have removed note.txt");
+    assert_eq!(fs::read_to_string(root.join(".marta/disk.bind")).unwrap(), "fast");
+    assert_eq!(fs::read_to_string(root.join(".marta/assert-1.rule")).unwrap(), "backup succeeds");
+    assert!(root.join("persist.json").exists());
+    assert_eq!(fs::read_to_string(root.join("low.txt")).unwrap(), "x");
+    assert!(!base.join("escape.txt").exists(), "hostile path escaped root");
+    assert!(stdout.contains("resolved:"), "resolve missing: {stdout}");
+    assert!(stdout.contains("One question:"), "clarification missing: {stdout}");
+    assert!(stdout.contains("unsafe path refused"), "safe path refusal missing: {stdout}");
+    assert!(stdout.contains("bound disk"), "bind missing: {stdout}");
+    assert!(stdout.contains("asserted backup succeeds"), "assert missing: {stdout}");
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn queued_intent_replays_when_model_returns() {
+    let base = base("queue");
+    let root = base.join("root");
+    let bin = fake_ollama(&base);
+    fs::write(root.join("wizard.conf"), "mode=normal\n").unwrap();
+    fs::write(root.join("queue.jsonl"), "write hello\n").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_daemon"))
+        .env("MARTA_ROOT", &root)
+        .env("PATH", path_with(&bin))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let mut ok = false;
+    for _ in 0..40 {
+        if fs::read_to_string(root.join("note.txt")).ok().as_deref() == Some("hello") {
+            ok = true;
+            break;
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(ok, "queued utterance did not replay");
+    let queue = fs::read_to_string(root.join("queue.jsonl")).unwrap_or_default();
+    assert!(queue.trim().is_empty(), "queue not cleared: {queue}");
+    let _ = fs::remove_dir_all(&base);
+}

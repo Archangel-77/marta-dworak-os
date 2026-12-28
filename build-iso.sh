@@ -1,38 +1,123 @@
 #!/usr/bin/env bash
-# build-iso.sh — wrap the raw floor image into a bootable ISO (El Torito).
-# Run inside WSL2 Debian with xorriso installed.
+# build-iso.sh — bootable installer ISO for Marta Dworak.
+# Carries kernel, initrd, the floor image, and an installer script so the
+# ISO works on bare metal: boot it, choose "Install to disk", done.
 set -euo pipefail
 
 IMG=${1:-/opt/marta/floor.raw}
 OUT=${2:-/opt/marta/marta.iso}
-KVER=$(cat /opt/marta/floor/boot/kver 2>/dev/null || echo 6.12.117+deb13-amd64)
+KVER=$(cat /opt/marta/floor/boot/kver 2>/dev/null || ls /lib/modules/ | grep -E 'deb13-amd64$' | sort -V | tail -1)
 
 command -v xorriso >/dev/null || { echo "install xorriso"; exit 1; }
+command -v grub-mkrescue >/dev/null || { echo "install grub-pc-bin xorriso"; exit 1; }
+command -v mformat >/dev/null || { echo "install mtools"; exit 1; }
 [ -f "$IMG" ] || { echo "missing $IMG"; exit 1; }
 
-MBR=/usr/lib/ISO9660/isohdpfx.bin
-[ -f "$MBR" ] || MBR=$(find /usr -name isohdpfx.bin 2>/dev/null | head -1)
+rm -rf /tmp/marta-iso /tmp/marta-init
+mkdir -p /tmp/marta-iso/boot/grub /tmp/marta-iso/marta
+mkdir -p /tmp/marta-init/dev /tmp/marta-init/proc /tmp/marta-init/sys /tmp/marta-init/mnt/boot /tmp/marta-init/bin /tmp/marta-init/lib/modules
 
-mkdir -p /tmp/marta-iso/boot
 cp /opt/marta/floor/boot/vmlinuz /tmp/marta-iso/boot/vmlinuz
-cp /opt/marta/floor/boot/initrd.img-$KVER /tmp/marta-iso/boot/initrd.img
-# El Torito no-emul-boot loads the kernel as the boot image; pass root= and
-# console= on the kernel command line via a boot entry.
-mkdir -p /tmp/marta-iso/boot/grub
-cp /usr/lib/grub/i386-pc/boot_hybrid.img /tmp/marta-iso/boot/grub.img
-cat > /tmp/marta-iso/boot/grub/grub.cfg <<EOF
-set timeout=0
+# Keep the gzipped floor outside the initrd so GRUB's BIOS initrd limit is not hit.
+gzip -9 -c "$IMG" > /tmp/marta-iso/marta/floor.raw.gz
+
+# Installer initrd: static busybox + disk modules + a tiny init that writes the floor to disk.
+# The stock Debian initrd ignores marta.inst=1, so the install entry boots
+# this one instead.
+cp /bin/busybox /tmp/marta-init/busybox
+for app in sh mount ls head zcat dd sync sleep cat mknod modprobe insmod lsmod; do
+  ln -sf /busybox /tmp/marta-init/bin/$app
+done
+cp -a "/lib/modules/$KVER" /tmp/marta-init/lib/modules/
+cat > /tmp/marta-init/init <<'EOS'
+#!/busybox sh
+export PATH=/bin
+mount -t proc proc /proc || echo "proc mount failed"
+mount -t sysfs sysfs /sys || echo "sys mount failed"
+mount -t devtmpfs dev /dev || echo "dev mount failed"
+[ -e /dev/console ] || mknod /dev/console c 5 1
+exec 1>/dev/console 2>&1
+echo "Marta Dworak installer"
+for m in virtio_blk ahci ata_piix ata_generic libata scsi_mod sd_mod nvme usb_storage xhci_pci ehci_pci sr_mod cdrom isofs vfat fat nls_ascii nls_cp437 nls_iso8859_1 nls_utf8; do
+  modprobe -q "$m" 2>/dev/null || true
+done
+sleep 5
+SRC=""
+SRC_DEV=""
+mount -t iso9660 -o ro /dev/sr0 /mnt/boot 2>/dev/null || true
+if [ -f /mnt/boot/marta/floor.raw.gz ]; then SRC=/mnt/boot/marta/floor.raw.gz; SRC_DEV=/dev/sr0; fi
+if [ -z "$SRC" ]; then
+  for dev in /dev/sd*[0-9] /dev/vd*[0-9] /dev/nvme*[0-9]; do
+    [ -b "$dev" ] || continue
+    if mount -t vfat -o ro,iocharset=iso8859-1 "$dev" /mnt/boot 2>/dev/null; then
+      if [ -f /mnt/boot/marta/floor.raw.gz ]; then SRC=/mnt/boot/marta/floor.raw.gz; SRC_DEV="$dev"; break; fi
+      umount /mnt/boot 2>/dev/null || true
+    fi
+  done
+fi
+if [ -z "$SRC" ]; then
+  echo "no installer payload found - halting"
+  echo b > /proc/sysrq-trigger
+  sleep 99999
+fi
+SRC_DISK=""
+if [ -n "$SRC_DEV" ]; then
+  part="${SRC_DEV##*/}"
+  for d in /sys/block/*; do
+    name="${d##*/}"
+    if [ "$name" = "$part" ] || [ -e "$d/$part" ]; then SRC_DISK="/dev/$name"; break; fi
+  done
+fi
+TARGET=""
+for x in $(cat /proc/cmdline); do
+  case "$x" in marta.target=*) TARGET="${x#marta.target=}" ;; esac
+done
+DISK=""
+if [ -n "$TARGET" ]; then
+  DISK="$TARGET"
+else
+  for d in /sys/block/*; do
+    name="${d##*/}"
+    case "$name" in loop*|ram*|zram*|sr*|fd*|dm-*|md*|nbd*) continue ;; esac
+    if [ -n "$SRC_DISK" ] && [ "/dev/$name" = "$SRC_DISK" ]; then continue; fi
+    [ -r "$d/removable" ] || continue
+    [ "$(cat "$d/removable" 2>/dev/null)" = "0" ] || continue
+    [ -b "/dev/$name" ] || continue
+    sz=$(cat "$d/size" 2>/dev/null || echo 0)
+    [ "$sz" -gt 0 ] 2>/dev/null || continue
+    DISK="/dev/$name"
+    break
+  done
+fi
+if [ -z "$DISK" ]; then
+  echo "no disk found - halting"
+  echo b > /proc/sysrq-trigger
+  sleep 99999
+fi
+echo "installing from $SRC to $DISK ..."
+if ! zcat "$SRC" | dd of="$DISK" bs=4M conv=fsync; then
+  echo "dd FAILED - halting"
+  echo b > /proc/sysrq-trigger
+  sleep 99999
+fi
+sync
+echo "done. Remove the ISO and reboot."
+sleep 5
+echo o > /proc/sysrq-trigger
+sleep 99999
+EOS
+sed -i "s/\r$//" /tmp/marta-init/init
+chmod +x /tmp/marta-init/init
+(cd /tmp/marta-init && find . | cpio -o -H newc 2>/dev/null | zstd -19 -T0 -c > /tmp/marta-iso/boot/initrd-inst.img)
+
+cat > /tmp/marta-iso/boot/grub/grub.cfg <<'EOF'
+set timeout=5
 set default=0
-menuentry "Marta Dworak" {
-  linux /boot/vmlinuz root=/dev/vda rw console=ttyS0 console=tty1 panic=-1
-  initrd /boot/initrd.img
+menuentry "Marta Dworak — install to disk" {
+  linux /boot/vmlinuz rw console=ttyS0 console=tty1 panic=-1
+  initrd /boot/initrd-inst.img
 }
 EOF
-# The floor rootfs is the raw image; attach it as a virtio drive at boot so
-# root=/dev/vda resolves. For QEMU test, pass -drive for floor.raw.
 
-# grub-mkrescue builds a correct El Torito ISO in one step.
-command -v grub-mkrescue >/dev/null || { echo "install grub-pc-bin xorriso"; exit 1; }
-grub-mkrescue -o "$OUT" /tmp/marta-iso 2>/dev/null
-
+grub-mkrescue -o "$OUT" /tmp/marta-iso
 echo "ISO at $OUT — write to USB: sudo dd if=$OUT of=/dev/sdX bs=4M status=progress conv=fsync"
