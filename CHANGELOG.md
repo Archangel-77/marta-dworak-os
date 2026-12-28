@@ -66,6 +66,14 @@ CLI or image layout, and breaking changes are called out in release notes.
 - Persona access: `marta persona` prints the embedded covenant persona, the
   GTK4 shell has a **Persona** reader dialog, and `build-floor.sh` installs
   `PERSONA.md` at `/usr/share/marta/PERSONA.md` for offline reference.
+- Daily-driver extras: PipeWire/WirePlumber/plasma-pa audio, PowerDevil/UPower/
+  thermald/lm-sensors, BlueZ/Bluedevil Bluetooth, CUPS printing, Noto emoji
+  fonts, Dolphin/Konsole/Kate/Okular/Gwenview/Spectacle/Ark/KCalc, KDE portals
+  and KIO extras, udisks2/exFAT/NTFS/GParted/PartitionManager, Discover +
+  PackageKit, KeePassXC, nftables default-deny firewall + `marta firewall
+  status`, unattended security upgrades, restic `marta-backup`, fwupd/microcode,
+  Polish locale generation, Orca accessibility, offline Marta Help hub, and
+  `MARTA_EXTRAS=off` build switch.
 - Full LibreOffice office suite in graphical builds: Writer, Calc, Impress,
   Draw, Base, Math, KDE/Plasma integration (`libreoffice-kf6`,
   `libreoffice-style-breeze`), Polish localization/dictionaries/hyphenation,

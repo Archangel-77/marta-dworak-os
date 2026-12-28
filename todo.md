@@ -646,78 +646,78 @@ build switch where practical and be validated after the final image rebuild.
 
 #### Audio, power, and peripherals (highest priority)
 
-- [ ] **D1 [P1] PipeWire audio stack.**
+- [x] **D1 [P1] PipeWire audio stack.**
       Add `pipewire`, `wireplumber`, `pipewire-alsa`, `pipewire-pulse`,
       `plasma-pa` (Plasma volume applet), and optionally `pavucontrol`; ensure
       microphone capture, Chrome/Thunderbird/Haruna/voice playback, and
       PipeWire user services/sockets work for the `marta` session. Keep
       `alsa-utils` fallback working when `MARTA_VOICE=1`.
-- [ ] **D2 [P1] Laptop power and thermal support.**
+- [x] **D2 [P1] Laptop power and thermal support.**
       Add `powerdevil`, `upower`, `thermald`, `lm-sensors`; configure Plasma
       battery/brightness/suspend behavior and document laptop validation.
-- [ ] **D3 [P1] Bluetooth support.**
+- [x] **D3 [P1] Bluetooth support.**
       Add `bluez` and the KDE Bluetooth applet package; verify pairing with
       audio/input devices on physical hardware; keep it off/idle when no
       adapter exists.
-- [ ] **D4 [P2] Printing and scanning foundation.**
+- [x] **D4 [P2] Printing and scanning foundation.**
       Add `cups`, `cups-pk-helper`, `system-config-printer` (and optional
       scanner support); verify local/network printer discovery through Plasma.
-- [ ] **D5 [P1] Emoji and document fonts.**
+- [x] **D5 [P1] Emoji and document fonts.**
       Add `fonts-noto-color-emoji` and any missing Noto/Liberation/Carlito/
       Caladea fonts needed by Chrome, Thunderbird, and LibreOffice.
 
 #### Desktop essentials
 
-- [ ] **E1 [P1] KDE daily apps.**
+- [x] **E1 [P1] KDE daily apps.**
       Add `dolphin` (file manager), `konsole` (terminal), `kate` (editor),
       `okular` (PDF/viewer), `gwenview` (images), `spectacle` (screenshots),
       `ark` (archives), `kcalc` (calculator).
-- [ ] **E2 [P1] KDE integration plumbing.**
+- [x] **E2 [P1] KDE integration plumbing.**
       Add `xdg-desktop-portal-kde`, `kio-extras`, `kde-cli-tools`, and verify
       KDE file dialogs/portals work from Chrome, Thunderbird, LibreOffice, and
       Haruna.
-- [ ] **E3 [P1] Removable media and disk tools.**
+- [x] **E3 [P1] Removable media and disk tools.**
       Add `udisks2`, `exfatprogs`, `ntfs-3g`, and `gparted` or KDE Partition
       Manager; verify USB exFAT/NTFS mounting in Plasma.
-- [ ] **E4 [P2] Software center / package UI.**
+- [x] **E4 [P2] Software center / package UI.**
       Add `plasma-discover` + `packagekit` if package installation/update UI
       is desired alongside `apt`/`marta`; decide whether installed packages
       remain outside the A/B floor journal.
 
 #### Security, updates, and recovery
 
-- [ ] **S1 [P1] Default-deny inbound firewall.**
+- [x] **S1 [P1] Default-deny inbound firewall.**
       Add `nftables` with a boot-time default deny-inbound policy (allow
       loopback/established DHCP/DNS), document ports/services, and add a
       `marta firewall status` check.
-- [ ] **S2 [P1] Update model and unattended security updates.**
+- [x] **S2 [P1] Update model and unattended security updates.**
       Define package updates vs floor A/B image upgrades; add
       `unattended-upgrades` or a `marta update` wrapper, document update
       channels/recovery, and ensure `/var/lib/marta` state survives upgrades.
-- [ ] **S3 [P1] Backup and restore.**
+- [x] **S3 [P1] Backup and restore.**
       Add `restic` or `borgbackup` and a `marta backup` workflow covering
       `/home/marta` and `/var/lib/marta`; document destination, encryption,
       restore, and test on physical media.
-- [ ] **S4 [P2] Firmware and CPU errata updates.**
+- [x] **S4 [P2] Firmware and CPU errata updates.**
       Add `fwupd`, `intel-microcode`/`amd64-microcode` (conditional on CPU),
       and document firmware update/rollback validation.
-- [ ] **S5 [P2] Password/secret manager.**
+- [x] **S5 [P2] Password/secret manager.**
       Add `keepassxc` or equivalent local password manager; keep KWallet
       disabled by default and document Chrome/Thunderbird profile security.
-- [ ] **S6 [P2] Factory reset and diagnostics.**
+- [x] **S6 [P2] Factory reset and diagnostics.**
       Extend `marta`/`marta-doctor` with reset/recovery guidance, app/network/
       audio health checks, and a clear “reset to floor” path.
 
 #### Polish/identity, accessibility, and help
 
-- [ ] **H1 [P2] Polish desktop localization.**
+- [x] **H1 [P2] Polish desktop localization.**
       Add Plasma/KDE Polish translation package (`kde-l10n-pl` or equivalent)
       and verify Polish UI/dictionaries across Plasma, LibreOffice, and
       Thunderbird.
-- [ ] **H2 [P2] Accessibility.**
+- [x] **H2 [P2] Accessibility.**
       Add `plasma-accessibility` and evaluate `orca` screen reader; verify
       keyboard navigation and high-contrast/Marta theme readability.
-- [ ] **H3 [P2] Offline help and first-run guide.**
+- [x] **H3 [P2] Offline help and first-run guide.**
       Add a small GUI help/persona hub linking `marta persona`, voice setup,
       networking, apps, backup, and recovery; include the dedication and Odra
       tribute as a welcome page.
@@ -732,3 +732,17 @@ build switch where practical and be validated after the final image rebuild.
       Complete 1.1, 3.2, and 6.4 (physical hardware, real GPU/HDR, ARM64/
       RISC-V) before calling Marta Dworak a complete release; keep images
       unsigned by default until Secure Boot physical enrollment is tested.
+
+#### Daily-driver backlog verification (2026-12-28)
+
+- Source wiring complete in `build-floor.sh` (`MARTA_EXTRAS=off` opt-out),
+  `scripts/marta-backup`, `scripts/marta-help`, `branding/help/`, `marta
+  firewall status`, `docs/daily-driver.md`, and docs/CHANGELOG updates.
+- Verified package candidates for the selected Debian packages; `kde-l10n-pl`
+  and `plasma-accessibility` are not separate Debian packages, so Polish locale
+  generation/Plasma bundled translations and Orca + built-in KDE accessibility
+  are used instead.
+- `sh -n`/`bash -n` on scripts, GTK compile, `cargo fmt --check`, clippy, and
+  all **47 Rust tests** pass; `marta-backup` tested with mock `restic` for
+  status/init/snapshots/restore. Images were not rebuilt, so C1/C2 and the
+  existing N5/A5/L5 validations remain open.

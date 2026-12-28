@@ -30,6 +30,7 @@ the text recovery path. The model speaks as her — see
 | [docs/voice.md](docs/voice.md) | Local push-to-talk microphone, whisper.cpp/Piper setup, `MARTA_VOICE=1` build flag |
 | [docs/network.md](docs/network.md) | NetworkManager wired DHCP/Wi-Fi, systemd-resolved DNS, QEMU network checks |
 | [docs/apps.md](docs/apps.md) | Desktop apps: Thunderbird, official Google Chrome, Haruna/yt-dlp/mpv/ffmpeg, LibreOffice |
+| [docs/daily-driver.md](docs/daily-driver.md) | PipeWire audio, power/Bluetooth/printing, KDE daily apps, firewall, updates, backup, firmware, help |
 | [HARDWARE_TEST.md](HARDWARE_TEST.md) | Physical-machine validation checklist |
 | [LICENSE](LICENSE) | MIT license |
 

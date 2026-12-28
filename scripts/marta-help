@@ -1,0 +1,15 @@
+#!/bin/sh
+# Open the offline Marta help hub in a local browser app window.
+set -u
+URL="file:///usr/share/marta/help/index.html"
+if command -v google-chrome >/dev/null 2>&1; then
+  exec google-chrome --app="$URL"
+fi
+if command -v chromium >/dev/null 2>&1; then
+  exec chromium --app="$URL"
+fi
+if command -v xdg-open >/dev/null 2>&1; then
+  exec xdg-open "$URL"
+fi
+printf '%s\n' "Marta help: open $URL in a browser, or run 'marta help'." >&2
+exit 1

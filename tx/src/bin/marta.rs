@@ -27,6 +27,7 @@ marta — speak to the OS.
   marta wizard     first-run setup: name, model, mode
   marta help       this text
   marta persona    show the Marta Dworak persona and covenant
+  marta firewall   show default-deny inbound firewall status
   marta status     person, mode, model, daemon, queue, journal summary
   marta cancel     clear queued utterances in the daemon backlog
   marta transcript show | export <file> | clear local session transcript
@@ -73,6 +74,10 @@ fn main() -> ExitCode {
         }
         Some("status") => {
             status();
+            ExitCode::SUCCESS
+        }
+        Some("firewall") => {
+            firewall_status();
             ExitCode::SUCCESS
         }
         Some("cancel") => {
@@ -167,6 +172,27 @@ fn main() -> ExitCode {
             eprintln!("marta: unknown command '{other}'\n\n{USAGE}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn firewall_status() {
+    let active = Command::new("systemctl")
+        .args(["is-active", "--quiet", "nftables.service"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
+    println!(
+        "firewall: {}",
+        if active {
+            "active (default deny inbound)"
+        } else {
+            "inactive (nftables.service not active)"
+        }
+    );
+    match Command::new("nft").args(["list", "ruleset"]).output() {
+        Ok(out) if out.status.success() => print!("{}", String::from_utf8_lossy(&out.stdout)),
+        Ok(_) => {}
+        Err(e) => eprintln!("firewall: nft not available: {e}"),
     }
 }
 

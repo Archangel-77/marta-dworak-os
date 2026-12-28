@@ -1,0 +1,112 @@
+#!/bin/sh
+# Local restic backup wrapper for Marta home and state.
+# Configure MARTA_BACKUP_REPO / MARTA_BACKUP_PASSWORD_FILE in /etc/marta/backup.conf.
+set -eu
+
+CONF=${MARTA_BACKUP_CONF:-/etc/marta/backup.conf}
+if [ -r "$CONF" ]; then . "$CONF"; fi
+REPO=${MARTA_BACKUP_REPO:-}
+PASSFILE=${MARTA_BACKUP_PASSWORD_FILE:-}
+PATHS=${MARTA_BACKUP_PATHS:-"/home/marta /var/lib/marta"}
+
+usage() {
+  cat <<'EOF'
+usage: marta-backup COMMAND
+  status                 show configured repository and restic availability
+  init                   initialize the configured restic repository
+  run                    back up /home/marta and /var/lib/marta (run as root)
+  snapshots              list snapshots
+  restore SNAPSHOT TARGET restore SNAPSHOT into TARGET (default /)
+
+Configuration: /etc/marta/backup.conf (MARTA_BACKUP_REPO,
+MARTA_BACKUP_PASSWORD_FILE, optional MARTA_BACKUP_PATHS).
+EOF
+}
+
+need_restic() {
+  command -v restic >/dev/null 2>&1 || {
+    echo "marta-backup: restic is not installed (install the 'restic' package)" >&2
+    exit 1
+  }
+}
+
+need_repo() {
+  [ -n "$REPO" ] || {
+    echo "marta-backup: MARTA_BACKUP_REPO is not configured in $CONF" >&2
+    exit 2
+  }
+}
+
+restic_run() {
+  if [ -n "$PASSFILE" ]; then
+    [ -r "$PASSFILE" ] || {
+      echo "marta-backup: password file $PASSFILE is not readable" >&2
+      exit 2
+    }
+    restic -r "$REPO" --password-file "$PASSFILE" "$@"
+  else
+    restic -r "$REPO" "$@"
+  fi
+}
+
+cmd=${1:-help}
+if [ $# -gt 0 ]; then shift; fi
+
+case "$cmd" in
+  help | --help | -h)
+    usage
+    exit 0
+    ;;
+  status)
+    if command -v restic >/dev/null 2>&1; then
+      echo "marta-backup: restic $(restic version 2>/dev/null | head -n 1)"
+    else
+      echo "marta-backup: restic not installed"
+    fi
+    if [ -n "$REPO" ]; then
+      echo "marta-backup: repo=$REPO"
+      echo "marta-backup: paths=$PATHS"
+      if [ -n "$PASSFILE" ]; then
+        [ -r "$PASSFILE" ] && echo "marta-backup: password-file=readable" || echo "marta-backup: password-file=unreadable"
+      else
+        echo "marta-backup: password-file=not configured"
+      fi
+    else
+      echo "marta-backup: repo=not configured ($CONF)"
+    fi
+    exit 0
+    ;;
+  init)
+    need_restic
+    need_repo
+    restic_run init
+    ;;
+  run)
+    need_restic
+    need_repo
+    if [ "$(id -u)" -ne 0 ]; then
+      echo "marta-backup: run as root so both $PATHS can be read" >&2
+      exit 1
+    fi
+    # shellcheck disable=SC2086
+    restic_run backup $PATHS
+    ;;
+  snapshots)
+    need_restic
+    need_repo
+    restic_run snapshots
+    ;;
+  restore)
+    need_restic
+    need_repo
+    snap=${1:-}
+    [ -n "$snap" ] || { echo "marta-backup: restore needs SNAPSHOT" >&2; exit 2; }
+    target=${2:-/}
+    restic_run restore "$snap" --target "$target"
+    ;;
+  *)
+    echo "marta-backup: unknown command '$cmd'" >&2
+    usage >&2
+    exit 2
+    ;;
+esac

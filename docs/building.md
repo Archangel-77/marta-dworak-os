@@ -27,7 +27,11 @@ Graphical builds also install Thunderbird, official Google Chrome (downloaded
 from Google or supplied via `MARTA_CHROME_DEB`, optional
 `MARTA_CHROME_SHA256`), Haruna/yt-dlp/ffmpeg/mpv, and the full LibreOffice
 suite with KDE integration, Polish language support, dictionaries, and fonts;
-use `MARTA_APPS=off` to skip them; see [apps.md](apps.md).
+use `MARTA_APPS=off` to skip them; see [apps.md](apps.md). The daily-driver
+extras (PipeWire, PowerDevil/UPower, Bluetooth, CUPS, KDE daily apps, nftables
+firewall, unattended upgrades, restic backup, fwupd, locales, Orca, offline
+help) are enabled by default and can be skipped with `MARTA_EXTRAS=off`; see
+[daily-driver.md](daily-driver.md).
 
 ## Normal build
 

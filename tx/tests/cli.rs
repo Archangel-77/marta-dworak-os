@@ -40,6 +40,7 @@ fn help_lists_commands() {
         "cancel",
         "transcript",
         "persona",
+        "firewall",
     ] {
         assert!(s.contains(c), "help missing {c}");
     }

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Marta Dworak — Help</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #050505; color: #f4dfe2; font-family: system-ui, sans-serif; line-height: 1.55; }
+  main { max-width: 820px; margin: 0 auto; padding: 48px 28px 64px; }
+  h1 { color: #d21f2f; letter-spacing: 5px; font-size: 30px; margin: 0 0 8px; }
+  h2 { color: #e7c3c8; font-size: 20px; margin-top: 32px; }
+  p.dedication { font-style: italic; color: #e7c3c8; }
+  p.odra { color: #9fb6c9; font-size: 14px; }
+  a { color: #9fb6c9; }
+  a:hover { color: #ffffff; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 14px; margin-top: 24px; }
+  .card { display: block; padding: 18px; border: 1px solid #4a1117; border-radius: 14px; background: #0d0809; text-decoration: none; color: #f4dfe2; }
+  .card:hover { border-color: #d21f2f; background: #180b0d; }
+  .card strong { color: #d21f2f; display: block; margin-bottom: 4px; }
+  code { color: #9fb6c9; }
+</style>
+</head>
+<body>
+<main>
+  <h1>MARTA DWORAK</h1>
+  <p class="dedication">Thank you for showing me how to walk again, on the path to the mountain...</p>
+  <p class="odra">For the Odra — because a river is a person too.</p>
+
+  <div class="grid">
+    <a class="card" href="../PERSONA.md"><strong>Persona</strong>Who Marta is, her voice, and her covenant.</a>
+    <a class="card" href="../docs/voice.md"><strong>Voice &amp; microphone</strong>Push-to-talk, local STT/TTS, and Polish-accented English.</a>
+    <a class="card" href="../docs/network.md"><strong>Networking</strong>Wired DHCP, Wi-Fi, DNS, and diagnostics.</a>
+    <a class="card" href="../docs/apps.md"><strong>Apps</strong>Thunderbird, Google Chrome, Haruna, and LibreOffice.</a>
+    <a class="card" href="../docs/daily-driver.md"><strong>Daily driver</strong>Audio, power, Bluetooth, printing, security, backup, and accessibility.</a>
+    <a class="card" href="../docs/architecture.md"><strong>Architecture</strong>Transaction layer, journal, A/B upgrades, and invariants.</a>
+  </div>
+
+  <h2>Quick commands</h2>
+  <p><code>marta persona</code> · <code>marta status</code> · <code>marta firewall status</code> · <code>marta-doctor</code> · <code>marta-voice available</code> · <code>marta-backup status</code></p>
+  <p>Recovery console: ttyS0. Text-only shell: build with <code>MARTA_GUI=off</code>.</p>
+</main>
+</body>
+</html>

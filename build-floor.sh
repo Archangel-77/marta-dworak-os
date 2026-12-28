@@ -10,6 +10,7 @@ GUI_MODE="${MARTA_GUI:-plasma}"
 VOICE_MODE="${MARTA_VOICE:-0}"
 NET_MODE="${MARTA_NETWORK:-on}"
 APPS_MODE="${MARTA_APPS:-on}"
+EXTRAS_MODE="${MARTA_EXTRAS:-on}"
 source "$REPO_DIR/scripts/sb-lib.sh"
 sb_require
 
@@ -120,6 +121,24 @@ chroot /mnt/floor /bin/bash -c "
       if apt-cache show \"\$p\" >/dev/null 2>&1; then APP_PKGS=\"\$APP_PKGS \$p\"; fi
     done
   fi
+  EXTRA_DESKTOP_PKGS=''
+  EXTRA_SYSTEM_PKGS=''
+  if [ \"$EXTRAS_MODE\" != 'off' ]; then
+    if [ \"$GUI_MODE\" != 'off' ]; then
+      for p in pipewire wireplumber pipewire-alsa pipewire-pulse plasma-pa pavucontrol \
+               powerdevil upower thermald lm-sensors bluez bluetooth bluedevil \
+               cups cups-pk-helper system-config-printer fonts-noto-color-emoji \
+               dolphin konsole kate okular gwenview ark kcalc kde-spectacle \
+               xdg-desktop-portal-kde kio-extras kde-cli-tools udisks2 exfatprogs \
+               ntfs-3g gparted partitionmanager plasma-discover packagekit \
+               keepassxc orca; do
+        if apt-cache show \"\$p\" >/dev/null 2>&1; then EXTRA_DESKTOP_PKGS=\"\$EXTRA_DESKTOP_PKGS \$p\"; fi
+      done
+    fi
+    for p in nftables unattended-upgrades restic fwupd intel-microcode amd64-microcode locales; do
+      if apt-cache show \"\$p\" >/dev/null 2>&1; then EXTRA_SYSTEM_PKGS=\"\$EXTRA_SYSTEM_PKGS \$p\"; fi
+    done
+  fi
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs \$GPU_PKGS >/dev/null
   if [ -n \"\$GUI_PKGS\" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$GUI_PKGS >/dev/null
@@ -133,6 +152,16 @@ chroot /mnt/floor /bin/bash -c "
   if [ -n \"\$APP_PKGS\" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$APP_PKGS >/dev/null
   fi
+  if [ -n \"\$EXTRA_DESKTOP_PKGS\" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$EXTRA_DESKTOP_PKGS >/dev/null
+  fi
+  if [ -n \"\$EXTRA_SYSTEM_PKGS\" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$EXTRA_SYSTEM_PKGS >/dev/null
+  fi
+  if command -v locale-gen >/dev/null 2>&1 && [ -f /etc/locale.gen ]; then
+    sed -i 's/^# *pl_PL.UTF-8 UTF-8/pl_PL.UTF-8 UTF-8/; s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+    locale-gen >/dev/null 2>&1 || true
+  fi
   if [ -s /tmp/marta-chrome.deb ]; then
     if DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends /tmp/marta-chrome.deb >/dev/null; then
       echo 'Google Chrome installed'
@@ -143,12 +172,13 @@ chroot /mnt/floor /bin/bash -c "
   fi
   groupadd -f marta-ipc
   groupadd -f netdev
+  groupadd -f lpadmin
   if [ \"$GUI_MODE\" != 'off' ]; then
     if ! id marta >/dev/null 2>&1; then
       useradd --create-home --shell /bin/bash --user-group marta
     fi
     passwd -d marta >/dev/null 2>&1 || true
-    for g in marta-ipc netdev video render input audio; do
+    for g in marta-ipc netdev video render input audio lpadmin bluetooth; do
       if getent group \"\$g\" >/dev/null 2>&1; then usermod -aG \"\$g\" marta; fi
     done
   fi
@@ -178,6 +208,65 @@ else
   rm -f /mnt/floor/etc/systemd/system/multi-user.target.wants/NetworkManager.service \
     /mnt/floor/etc/systemd/system/multi-user.target.wants/systemd-resolved.service \
     /mnt/floor/etc/NetworkManager/conf.d/10-marta.conf
+fi
+if [ "$EXTRAS_MODE" != "off" ]; then
+  mkdir -p /mnt/floor/etc/systemd/system/multi-user.target.wants \
+    /mnt/floor/etc/systemd/system/timers.target.wants \
+    /mnt/floor/etc/apt/apt.conf.d /mnt/floor/etc/marta
+  if [ "$GUI_MODE" != "off" ]; then
+    mkdir -p /mnt/floor/etc/systemd/user/default.target.wants
+    for u in pipewire.service pipewire-pulse.service wireplumber.service; do
+      if [ -f "/mnt/floor/usr/lib/systemd/user/$u" ]; then
+        ln -sf "/usr/lib/systemd/user/$u" "/mnt/floor/etc/systemd/user/default.target.wants/$u"
+      fi
+    done
+  fi
+  for u in bluetooth.service cups.service nftables.service upower.service thermald.service fwupd.service; do
+    if [ -f "/mnt/floor/usr/lib/systemd/system/$u" ]; then
+      ln -sf "/usr/lib/systemd/system/$u" "/mnt/floor/etc/systemd/system/multi-user.target.wants/$u"
+    fi
+  done
+  for t in apt-daily.timer apt-daily-upgrade.timer fwupd-refresh.timer; do
+    if [ -f "/mnt/floor/usr/lib/systemd/system/$t" ]; then
+      ln -sf "/usr/lib/systemd/system/$t" "/mnt/floor/etc/systemd/system/timers.target.wants/$t"
+    fi
+  done
+  cat > /mnt/floor/etc/nftables.conf <<'EOF'
+#!/usr/sbin/nft -f
+# Marta Dworak default-deny inbound firewall.
+flush ruleset
+
+table inet marta_filter {
+    chain input {
+        type filter hook input priority 0; policy drop;
+        iif "lo" accept
+        ct state established,related accept
+        ct state invalid drop
+        meta l4proto icmp accept
+        meta l4proto ipv6-icmp accept
+        udp dport { 68, 546 } accept
+    }
+    chain forward {
+        type filter hook forward priority 0; policy drop;
+    }
+    chain output {
+        type filter hook output priority 0; policy accept;
+    }
+}
+EOF
+  chmod 644 /mnt/floor/etc/nftables.conf
+  cat > /mnt/floor/etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Download-Upgradeable-Packages "1";
+APT::Periodic::AutocleanInterval "7";
+APT::Periodic::Unattended-Upgrade "1";
+EOF
+  cat > /mnt/floor/etc/marta/backup.conf <<'EOF'
+# Restrict to root/owner; configure a restic repository before using `marta-backup run`.
+# MARTA_BACKUP_REPO=/srv/backups/marta
+# MARTA_BACKUP_PASSWORD_FILE=/root/.config/marta/restic-password
+EOF
+  chmod 600 /mnt/floor/etc/marta/backup.conf
 fi
 # Recovery shell (I2): serial ttyS0 stays a stock passwordless root login.
 # The default GUI build replaces the tty1 console with SDDM/Plasma; the
@@ -223,6 +312,31 @@ if [ -f "$REPO_DIR/PERSONA.md" ]; then
 fi
 if [ -f "$REPO_DIR/scripts/marta-voice" ]; then
   install -m 755 "$REPO_DIR/scripts/marta-voice" /mnt/floor/usr/local/bin/marta-voice
+fi
+if [ -d "$REPO_DIR/docs" ]; then
+  install -d -m 755 /mnt/floor/usr/share/marta/docs
+  install -m 644 "$REPO_DIR"/docs/*.md /mnt/floor/usr/share/marta/docs/ 2>/dev/null || true
+fi
+if [ -f "$REPO_DIR/branding/help/index.html" ]; then
+  install -d -m 755 /mnt/floor/usr/share/marta/help
+  install -m 644 "$REPO_DIR/branding/help/index.html" /mnt/floor/usr/share/marta/help/index.html
+fi
+if [ -f "$REPO_DIR/scripts/marta-help" ]; then
+  install -m 755 "$REPO_DIR/scripts/marta-help" /mnt/floor/usr/local/bin/marta-help
+  mkdir -p /mnt/floor/usr/share/applications
+  cat > /mnt/floor/usr/share/applications/marta-help.desktop <<'EOF'
+[Desktop Entry]
+Type=Application
+Name=Marta Help
+Comment=Marta Dworak offline help and persona
+Exec=/usr/local/bin/marta-help
+Icon=help-contents
+Terminal=false
+Categories=Utility;Documentation;
+EOF
+fi
+if [ -f "$REPO_DIR/scripts/marta-backup" ]; then
+  install -m 755 "$REPO_DIR/scripts/marta-backup" /mnt/floor/usr/local/bin/marta-backup
 fi
 if [ "$VOICE_MODE" = "1" ]; then
   install -d -m 755 /mnt/floor/etc/marta /mnt/floor/usr/local/share/marta/voice
