@@ -27,7 +27,11 @@ impl VarianceRecord {
     }
 
     pub fn new(utterance: impl Into<String>) -> Self {
-        VarianceRecord { utterance: utterance.into(), constructs: Vec::new(), varied: false }
+        VarianceRecord {
+            utterance: utterance.into(),
+            constructs: Vec::new(),
+            varied: false,
+        }
     }
 }
 
@@ -76,14 +80,18 @@ mod tests {
 
     #[test]
     fn same_construct_is_not_varied() {
-        let r = VarianceRecord::new("u").record("transact").record("transact");
+        let r = VarianceRecord::new("u")
+            .record("transact")
+            .record("transact");
         assert!(!r.varied);
         assert_eq!(r.constructs.len(), 2);
     }
 
     #[test]
     fn differing_construct_is_varied() {
-        let r = VarianceRecord::new("u").record("transact").record("resolve");
+        let r = VarianceRecord::new("u")
+            .record("transact")
+            .record("resolve");
         assert!(r.varied);
     }
 

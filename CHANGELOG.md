@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to Marta Dworak OS are recorded here. Versions follow
+semantic versioning: `vMAJOR.MINOR.PATCH`; pre-1.0 minor versions may change
+CLI or image layout, and breaking changes are called out in release notes.
+
+## [Unreleased]
+
+### Added
+- Transaction-layer hardening: safe relative paths, pre/post images, JSONL
+  crash-safe journal, torn-tail recovery, revert and reconciliation.
+- BIOS/UEFI GPT floor image, hybrid ISO and raw USB installer with GRUB.
+- Bundled `ollama` runtime, reduced `qwen2.5:0.5b` model, optional full 7B
+  pull/import, CPU fallback and `marta-doctor`.
+- Optional Vulkan/firmware GPU layer (Intel/AMD/NVIDIA) and optional CUDA
+  runner build switch.
+- Safer installer target selection (multi-disk prompt, explicit
+  `marta.target=`, 8 GiB minimum, source-disk exclusion) and partial-write
+  recovery shell.
+- Interactive tty1 session (`marta-console.service`) that falls back to
+  passwordless login; serial console recovery unchanged.
+- `marta status`, `marta model status|import`, `marta bind`,
+  `marta assert`, `marta history|explain|verify|export|import|prune`,
+  `marta why-model`.
+- CI (fmt, clippy, tests, harness, shell checks), release assembly script and
+  checksums, Secure Boot diagnostics, documentation and templates.
+
+## [0.1.0] - 2026-12-28
+
+### Added
+- Initial proof-of-concept: Debian trixie floor, Rust transaction layer and
+  `marta` CLI/daemon/watchdog, SPEC, PERSONA, build scripts, MIT license.

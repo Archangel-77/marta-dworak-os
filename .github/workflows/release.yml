@@ -1,0 +1,40 @@
+name: release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version label
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Building the floor image requires the Debian/WSL build host with
+    # debootstrap, kernel modules, GRUB and QEMU. Use a trusted self-hosted
+    # runner labelled marta-builder (see docs/building.md).
+    runs-on: [self-hosted, linux, x64, marta-builder]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build images and checksums
+        run: |
+          VERSION="${{ inputs.version || github.ref_name }}"
+          ./release.sh "$VERSION" --build
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ inputs.version || github.ref_name }}"
+          OUT="dist/$VERSION"
+          gh release create "$VERSION" \
+            "$OUT/marta.iso" "$OUT/marta-usb.img" "$OUT/SHA256SUMS" \
+            "$OUT/CHANGELOG.md" "$OUT/RELEASE_NOTES.md" \
+            --title "Marta Dworak OS $VERSION" \
+            --notes-file "$OUT/RELEASE_NOTES.md"

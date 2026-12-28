@@ -42,7 +42,9 @@ impl Mode {
     pub fn announce(&self) -> String {
         match self {
             Mode::Full => "marta: full mode — resolve, bind, assert, transact".into(),
-            Mode::Reduced => "marta: reduced mode — resolve, transact; irreversible acts confirmed".into(),
+            Mode::Reduced => {
+                "marta: reduced mode — resolve, transact; irreversible acts confirmed".into()
+            }
         }
     }
 
@@ -65,7 +67,11 @@ impl Mode {
         let accel = Path::new("/dev/nvidia0").exists()
             || Path::new("/dev/kfd").exists()
             || Path::new("/dev/dri/renderD128").exists();
-        if accel { Mode::Full } else { Mode::Reduced }
+        if accel {
+            Mode::Full
+        } else {
+            Mode::Reduced
+        }
     }
 
     /// Boot mode: an explicit wizard.conf wins; otherwise hardware detection.

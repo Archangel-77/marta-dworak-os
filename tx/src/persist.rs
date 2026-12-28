@@ -49,7 +49,10 @@ impl Persist {
         let name = name.into();
         let value = value.into();
         self.bindings.retain(|b| b.name != name);
-        self.bindings.push(Binding { name: name.clone(), value: value.clone() });
+        self.bindings.push(Binding {
+            name: name.clone(),
+            value: value.clone(),
+        });
         Transaction::new(
             format!("bind {name}"),
             vec![],
@@ -62,20 +65,61 @@ impl Persist {
         )
     }
 
-    /// Assert a rule. Returns the transaction that records it.
+    /// Assert a rule. Duplicate rules are ignored. Returns the transaction
+    /// that records it.
     pub fn assert(&mut self, rule: impl Into<String>) -> Transaction {
         let rule = rule.into();
-        self.assertions.push(Assertion { rule: rule.clone() });
+        let index = match self.assertions.iter().position(|a| a.rule == rule) {
+            Some(i) => i + 1,
+            None => {
+                self.assertions.push(Assertion { rule: rule.clone() });
+                self.assertions.len()
+            }
+        };
         Transaction::new(
             format!("assert {rule}"),
             vec![],
             vec![Op::Write {
-                path: PathBuf::from(".marta").join(format!("assert-{}.rule", self.assertions.len())),
+                path: PathBuf::from(".marta").join(format!("assert-{index}.rule")),
                 content: rule.into_bytes(),
             }],
             None,
             "assert",
         )
+    }
+
+    /// Remove a binding. Returns the transaction that removes its file.
+    pub fn unbind(&mut self, name: &str) -> Option<Transaction> {
+        if !self.bindings.iter().any(|b| b.name == name) {
+            return None;
+        }
+        self.bindings.retain(|b| b.name != name);
+        Some(Transaction::new(
+            format!("unbind {name}"),
+            vec![],
+            vec![Op::Remove {
+                path: PathBuf::from(".marta").join(format!("{name}.bind")),
+            }],
+            None,
+            "bind",
+        ))
+    }
+
+    /// Remove the Nth assertion (1-based). Returns the transaction.
+    pub fn remove_assert(&mut self, index: usize) -> Option<Transaction> {
+        if index == 0 || index > self.assertions.len() {
+            return None;
+        }
+        let rule = self.assertions.remove(index - 1).rule;
+        Some(Transaction::new(
+            format!("remove assert {rule}"),
+            vec![],
+            vec![Op::Remove {
+                path: PathBuf::from(".marta").join(format!("assert-{index}.rule")),
+            }],
+            None,
+            "assert",
+        ))
     }
 
     /// Re-apply every binding and assertion at boot. Returns the transactions.
@@ -132,10 +176,24 @@ mod tests {
     }
 
     #[test]
-    fn assert_records_rule() {
+    fn assert_records_rule_and_dedupes() {
         let mut p = Persist::default();
+        p.assert("backup must succeed");
         p.assert("backup must succeed");
         assert_eq!(p.assertions.len(), 1);
         assert_eq!(p.replay().len(), 1);
+    }
+
+    #[test]
+    fn unbind_and_remove_assert_emit_transactions() {
+        let mut p = Persist::default();
+        p.bind("disk", "/fast");
+        p.assert("exists:notes.txt");
+        assert!(p.unbind("disk").is_some());
+        assert!(p.unbind("disk").is_none());
+        assert!(p.remove_assert(1).is_some());
+        assert!(p.remove_assert(1).is_none());
+        assert!(p.bindings.is_empty());
+        assert!(p.assertions.is_empty());
     }
 }

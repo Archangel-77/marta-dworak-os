@@ -13,7 +13,9 @@ pub struct Gate {
 
 impl Gate {
     pub fn new() -> Self {
-        Gate { inner: Mutex::new(()) }
+        Gate {
+            inner: Mutex::new(()),
+        }
     }
 
     /// Take the gate. The caller holds it until the returned guard drops.
@@ -37,7 +39,7 @@ mod tests {
     #[test]
     fn gate_admits_one_at_a_time() {
         let g = Arc::new(Gate::new());
-        let mut hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hits = Arc::new(std::sync::atomic::AtomicUsize::new(0));
         let mut handles = Vec::new();
         for _ in 0..4 {
             let g = g.clone();

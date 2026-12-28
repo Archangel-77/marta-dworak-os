@@ -3,6 +3,11 @@ name: ci
 on:
   push:
   pull_request:
+  workflow_dispatch:
+    inputs:
+      floor_image_url:
+        description: Optional URL to a prebuilt floor.raw(.gz) for a QEMU TCG boot smoke test
+        required: false
 
 jobs:
   test:
@@ -10,7 +15,59 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tx -> target
+      - name: Format
+        run: cd tx && cargo fmt --check
+      - name: Clippy
+        run: cd tx && cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cd tx && cargo test
-      - name: Build
+      - name: No-model harness
+        run: cd tx && cargo run --quiet --bin harness
+      - name: Release build
         run: cd tx && cargo build --release
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: |
+          for f in build-floor.sh build-floor-machine.sh build-iso.sh build-usb.sh check-os.sh install.sh; do
+            [ -e "$f" ] || continue
+            bash -n "$f"
+          done
+      - name: Shellcheck
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          for f in build-floor.sh build-floor-machine.sh build-iso.sh build-usb.sh check-os.sh install.sh; do
+            [ -e "$f" ] || continue
+            shellcheck -S error "$f"
+          done
+
+  qemu-smoke:
+    if: github.event_name == 'workflow_dispatch' && inputs.floor_image_url != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install QEMU and OVMF
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf
+      - name: Fetch floor image
+        run: |
+          mkdir -p /tmp/marta-ci
+          curl -fL "${{ inputs.floor_image_url }}" -o /tmp/marta-ci/floor.img
+          if file /tmp/marta-ci/floor.img | grep -qi gzip; then
+            gzip -dc /tmp/marta-ci/floor.img > /tmp/marta-ci/floor.raw
+          else
+            mv /tmp/marta-ci/floor.img /tmp/marta-ci/floor.raw
+          fi
+      - name: Boot smoke test (TCG when KVM unavailable)
+        run: MARTA_QEMU_TCG=1 timeout 600 ./check-os.sh /tmp/marta-ci/floor.raw

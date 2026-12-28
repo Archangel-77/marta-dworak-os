@@ -41,7 +41,10 @@ fn main() -> ExitCode {
         }
         match txl.reconcile() {
             Outcome::Applied => {
-                println!("watchdog[{person}]: reconciled {} divergence(s)", issues.len());
+                println!(
+                    "watchdog[{person}]: reconciled {} divergence(s)",
+                    issues.len()
+                );
             }
             Outcome::Refused { reason } => {
                 eprintln!("watchdog[{person}]: reconcile refused: {reason}");

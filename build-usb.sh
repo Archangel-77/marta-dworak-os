@@ -43,10 +43,11 @@ start=4096, size=$(( ESP_MB * 2048 )), type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 EOF
 LOOP=$(losetup -f --show -P "$OUT")
 ESP_DEV="${LOOP}p2"
-for _ in 1 2 3 4 5 6 7 8 9 10; do
+for _ in $(seq 1 40); do
   [ -b "$ESP_DEV" ] && break
-  sleep 0.5
+  sleep 0.25
 done
+sync
 [ -b "$ESP_DEV" ] || { echo "partition device $ESP_DEV did not appear"; exit 1; }
 mkfs.vfat -F 32 -n MARTAUSB "$ESP_DEV" >/dev/null
 mkdir -p "$MNT"
@@ -57,6 +58,7 @@ mkdir -p "$MNT/boot/grub" "$MNT/marta"
 cp "$WORK/boot/vmlinuz" "$MNT/boot/vmlinuz"
 cp "$WORK/boot/initrd-inst.img" "$MNT/boot/initrd-inst.img"
 cp "$WORK/marta/floor.raw.gz" "$MNT/marta/floor.raw.gz"
+sha256sum "$MNT/marta/floor.raw.gz" | awk '{print $1}' > "$MNT/marta/floor.raw.sha256"
 cat > "$MNT/boot/grub/grub.cfg" <<'EOF'
 set default=0
 set timeout=3

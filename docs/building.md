@@ -1,0 +1,52 @@
+# Building and releasing
+
+The image builders target a **Debian 13 (trixie) WSL2 root** (or equivalent
+Debian host) with the host kernel matching the floor's kernel package.
+
+## Host packages
+
+```bash
+sudo apt-get update
+sudo apt-get install -y debootstrap qemu-system-x86 qemu-utils ovmf \
+  grub2-common grub-efi-amd64-bin grub-pc-bin dosfstools mtools xorriso \
+  squashfs-tools busybox-static cpio
+```
+
+Rust is expected at `/root/.cargo/bin`; `build-floor.sh` runs `cargo build
+--release` if the release binaries are missing.
+
+## Normal build
+
+```bash
+./build-floor.sh   # floor.raw -> /opt/marta/floor.raw
+./build-iso.sh     # /opt/marta/marta.iso
+./build-usb.sh     # /opt/marta/marta-usb.img (+ copy instructions)
+./check-os.sh      # QEMU BIOS + UEFI checks (overlay; source untouched)
+./release.sh vX.Y.Z  # assemble dist/, SHA256SUMS, release notes
+```
+
+`Makefile` wraps these as `make test|harness|floor|iso|usb|check|release`.
+
+## Air-gapped / offline build
+
+1. Pre-install the host packages and Rust toolchain.
+2. On a connected machine, fetch the Debian packages (`apt-get --download-only`
+   or `apt-cacher-ng`) and model blobs; copy the apt cache into the build host
+   and point `debootstrap`/apt at it (`file://` mirror or `MARTA_OLLAMA_MODELS`
+   containing the reduced model store).
+3. Build floor/ISO/USB offline. The reduced model is copied from
+   `/usr/share/ollama/.ollama/models` (or `$MARTA_OLLAMA_MODELS`).
+4. For the optional full model on an offline target: copy the GGUF to USB and
+   run `MARTA_MODEL_SHA256=<hex> marta model import /path/model.gguf`.
+
+## CI and release workflow
+
+- `.github/workflows/ci.yml`: format, clippy, tests, no-model harness, release
+  build, shell syntax/shellcheck; optional manual QEMU TCG smoke test with a
+  prebuilt floor URL.
+- `.github/workflows/release.yml`: tag `v*` runs on a self-hosted runner
+  labelled `marta-builder` (the Debian/WSL build host), runs
+  `./release.sh <tag> --build`, and publishes ISO/USB/checksums/changelog.
+
+Set `MARTA_GPG_KEY` on the builder to produce a detached armored GPG
+signature for `SHA256SUMS`.

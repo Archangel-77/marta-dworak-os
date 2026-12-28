@@ -31,7 +31,10 @@ impl Report {
 }
 
 fn read_trim(path: &str) -> String {
-    fs::read_to_string(path).unwrap_or_default().trim().to_string()
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .trim()
+        .to_string()
 }
 
 fn main() -> ExitCode {
@@ -40,19 +43,53 @@ fn main() -> ExitCode {
         .map(PathBuf::from)
         .or_else(|| env::var("MARTA_ROOT").ok().map(PathBuf::from))
         .unwrap_or_else(|| "/var/lib/marta".into());
-    let mut r = Report { pass: 0, warn: 0, fail: 0 };
+    let mut r = Report {
+        pass: 0,
+        warn: 0,
+        fail: 0,
+    };
 
     println!("== Marta Dworak doctor ==");
     let os = read_trim("/etc/os-release")
         .lines()
         .find(|l| l.starts_with("PRETTY_NAME="))
-        .map(|l| l.trim_start_matches("PRETTY_NAME=").trim_matches('"').to_string())
+        .map(|l| {
+            l.trim_start_matches("PRETTY_NAME=")
+                .trim_matches('"')
+                .to_string()
+        })
         .unwrap_or_else(|| "unknown".into());
     r.pass("os", &os);
 
     let efi = Path::new("/sys/firmware/efi").exists();
-    r.pass("firmware", if efi { "UEFI boot" } else { "BIOS/legacy boot" });
+    r.pass(
+        "firmware",
+        if efi { "UEFI boot" } else { "BIOS/legacy boot" },
+    );
     println!("INFO  cmdline: {}", read_trim("/proc/cmdline"));
+    if efi {
+        let sb = fs::read_dir("/sys/firmware/efi/efivars")
+            .ok()
+            .and_then(|rd| {
+                rd.flatten()
+                    .find(|e| e.file_name().to_string_lossy().starts_with("SecureBoot-"))
+            })
+            .and_then(|e| fs::read(e.path()).ok())
+            .and_then(|b| b.last().copied());
+        match sb {
+            Some(1) => r.warn(
+                "secure-boot",
+                "Secure Boot is ON; this unsigned GRUB needs it disabled or MOK/shim signing",
+            ),
+            Some(0) => r.pass(
+                "secure-boot",
+                "Secure Boot is off (expected for unsigned GRUB)",
+            ),
+            _ => println!("INFO  secure-boot: state unavailable"),
+        }
+    } else {
+        println!("INFO  secure-boot: legacy BIOS boot (Secure Boot not applicable)");
+    }
 
     for bin in ["marta", "marta-daemon", "marta-watchdog", "ollama"] {
         let p = format!("/usr/local/bin/{bin}");
@@ -68,7 +105,7 @@ fn main() -> ExitCode {
             "marta-daemon.service",
             "ollama.service",
             "marta-watchdog.timer",
-            "getty@tty1.service",
+            "marta-console.service",
             "serial-getty@ttyS0.service",
         ] {
             match Command::new("systemctl").args(["is-active", svc]).output() {
@@ -89,24 +126,39 @@ fn main() -> ExitCode {
 
     let requested = Mode::boot_mode(&root);
     let (effective, _) = effective_mode(&root);
-    r.pass("mode", &format!("requested={requested:?} effective={effective:?}"));
+    r.pass(
+        "mode",
+        &format!("requested={requested:?} effective={effective:?}"),
+    );
     if requested == Mode::Full && effective == Mode::Reduced {
-        r.warn("model", "full model not local; reduced model fallback is active");
+        r.warn(
+            "model",
+            "full model not local; reduced model fallback is active",
+        );
     }
     if Resolver::new(Mode::Reduced.model_name()).model_available() {
-        r.pass("model", &format!("{} available", Mode::Reduced.model_name()));
+        r.pass(
+            "model",
+            &format!("{} available", Mode::Reduced.model_name()),
+        );
     } else {
         r.warn("model", &format!("{} missing", Mode::Reduced.model_name()));
     }
     if Resolver::new(Mode::Full.model_name()).model_available() {
         r.pass("model", &format!("{} available", Mode::Full.model_name()));
     } else {
-        println!("INFO  model: {} not installed (optional: marta model full)", Mode::Full.model_name());
+        println!(
+            "INFO  model: {} not installed (optional: marta model full)",
+            Mode::Full.model_name()
+        );
     }
     if Resolver::new(effective.model_name()).model_available() {
         r.pass("model-active", effective.model_name());
     } else {
-        r.fail("model-active", &format!("{} unavailable; intents will queue", effective.model_name()));
+        r.fail(
+            "model-active",
+            &format!("{} unavailable; intents will queue", effective.model_name()),
+        );
     }
 
     let jp = PersonJournals::default_path(&root);
@@ -117,9 +169,15 @@ fn main() -> ExitCode {
         }
         let issues = txl.journal_issues();
         if issues.is_empty() {
-            r.pass("journal", &format!("{} entries, system agrees", txl.list().len()));
+            r.pass(
+                "journal",
+                &format!("{} entries, system agrees", txl.list().len()),
+            );
         } else {
-            r.fail("journal", &format!("{} divergence(s): {}", issues.len(), issues.join("; ")));
+            r.fail(
+                "journal",
+                &format!("{} divergence(s): {}", issues.len(), issues.join("; ")),
+            );
         }
     } else {
         r.pass("journal", "no transactions yet");
@@ -142,7 +200,14 @@ fn main() -> ExitCode {
     let accel = Path::new("/dev/nvidia0").exists()
         || Path::new("/dev/kfd").exists()
         || Path::new("/dev/dri/renderD128").exists();
-    println!("INFO  accelerator detected: {}", if accel { "yes" } else { "no (reduced model tier)" });
+    println!(
+        "INFO  accelerator detected: {}",
+        if accel {
+            "yes"
+        } else {
+            "no (reduced model tier)"
+        }
+    );
     if Path::new("/usr/local/lib/ollama/vulkan/libggml-vulkan.so").exists() {
         r.pass("gpu-runner", "ollama Vulkan backend present");
     } else {
@@ -174,7 +239,11 @@ fn main() -> ExitCode {
     if let Ok(rd) = fs::read_dir("/sys/block") {
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram") || name.starts_with("sr") {
+            if name.starts_with("loop")
+                || name.starts_with("ram")
+                || name.starts_with("zram")
+                || name.starts_with("sr")
+            {
                 continue;
             }
             disks.push(name);
@@ -183,6 +252,13 @@ fn main() -> ExitCode {
     disks.sort();
     r.pass("disks", &disks.join(", "));
 
-    println!("== result: {} pass, {} warn, {} fail ==", r.pass, r.warn, r.fail);
-    if r.fail == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE }
+    println!(
+        "== result: {} pass, {} warn, {} fail ==",
+        r.pass, r.warn, r.fail
+    );
+    if r.fail == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
 }

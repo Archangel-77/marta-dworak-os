@@ -98,7 +98,14 @@ impl Transaction {
         let provenance = provenance.into();
         let intent = intent.into();
         let digest = Self::digest_of(&intent, &ops, &provenance);
-        Transaction { intent, preconditions, ops, cost, provenance, digest }
+        Transaction {
+            intent,
+            preconditions,
+            ops,
+            cost,
+            provenance,
+            digest,
+        }
     }
 
     fn digest_of(intent: &str, ops: &[Op], provenance: &str) -> String {
@@ -223,6 +230,7 @@ impl TxLayer {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn append_journal(
         &mut self,
         digest: &str,
@@ -255,7 +263,11 @@ impl TxLayer {
         if let Some(parent) = self.journal_path.parent() {
             let _ = fs::create_dir_all(parent);
         }
-        match OpenOptions::new().create(true).append(true).open(&self.journal_path) {
+        match OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.journal_path)
+        {
             Ok(mut f) => {
                 let _ = writeln!(f, "{line}");
                 let _ = f.sync_all();
@@ -349,6 +361,39 @@ impl TxLayer {
                 if full.exists() {
                     return Err(format!("precondition failed: absent:{path}"));
                 }
+            } else if let Some(path) = p.strip_prefix("is_file:") {
+                let (_, full) = Self::resolve_path(&self.root, Path::new(path))?;
+                if !full.is_file() {
+                    return Err(format!("precondition failed: is_file:{path}"));
+                }
+            } else if let Some(path) = p.strip_prefix("is_dir:") {
+                let (_, full) = Self::resolve_path(&self.root, Path::new(path))?;
+                if !full.is_dir() {
+                    return Err(format!("precondition failed: is_dir:{path}"));
+                }
+            } else if let Some(rest) = p.strip_prefix("size_lt:") {
+                let (limit, path) = rest
+                    .split_once(':')
+                    .ok_or_else(|| format!("invalid precondition: size_lt:{rest}"))?;
+                let limit: u64 = limit
+                    .parse()
+                    .map_err(|_| format!("invalid precondition size: {limit}"))?;
+                let (_, full) = Self::resolve_path(&self.root, Path::new(path))?;
+                let size = fs::metadata(&full).map(|m| m.len()).unwrap_or(0);
+                if !full.is_file() || size >= limit {
+                    return Err(format!("precondition failed: size_lt:{limit}:{path}"));
+                }
+            } else if let Some(rest) = p.strip_prefix("sha256:") {
+                let (want, path) = rest
+                    .split_once(':')
+                    .ok_or_else(|| format!("invalid precondition: sha256:{rest}"))?;
+                let (_, full) = Self::resolve_path(&self.root, Path::new(path))?;
+                let data = fs::read(&full)
+                    .map_err(|e| format!("precondition failed: sha256:{path}: {e}"))?;
+                let got = format!("{:x}", Sha256::digest(&data));
+                if !got.eq_ignore_ascii_case(want) {
+                    return Err(format!("precondition failed: sha256:{path}"));
+                }
             } else {
                 return Err(format!("unknown precondition: {p}"));
             }
@@ -368,11 +413,29 @@ impl TxLayer {
         }
         if !tx.verify() {
             let reason = "bad signature".to_string();
-            self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: reason.clone() }, &tx.provenance, vec![], vec![], vec![]);
+            self.append_journal(
+                &tx.digest,
+                &tx.intent,
+                Outcome::Refused {
+                    reason: reason.clone(),
+                },
+                &tx.provenance,
+                vec![],
+                vec![],
+                vec![],
+            );
             return Outcome::Refused { reason };
         }
         if let Err(e) = self.check_preconditions(tx) {
-            self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: e.clone() }, &tx.provenance, vec![], vec![], vec![]);
+            self.append_journal(
+                &tx.digest,
+                &tx.intent,
+                Outcome::Refused { reason: e.clone() },
+                &tx.provenance,
+                vec![],
+                vec![],
+                vec![],
+            );
             return Outcome::Refused { reason: e };
         }
 
@@ -387,27 +450,44 @@ impl TxLayer {
             let (rel, full) = match Self::resolve_path(&self.root, path) {
                 Ok(v) => v,
                 Err(e) => {
-                    self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: e.clone() }, &tx.provenance, vec![], vec![], vec![]);
+                    self.append_journal(
+                        &tx.digest,
+                        &tx.intent,
+                        Outcome::Refused { reason: e.clone() },
+                        &tx.provenance,
+                        vec![],
+                        vec![],
+                        vec![],
+                    );
                     return Outcome::Refused { reason: e };
                 }
             };
             let pre = match Self::capture_state(&full) {
                 Ok(s) => s,
                 Err(e) => {
-                    self.append_journal(&tx.digest, &tx.intent, Outcome::Refused { reason: e.clone() }, &tx.provenance, vec![], vec![], vec![]);
+                    self.append_journal(
+                        &tx.digest,
+                        &tx.intent,
+                        Outcome::Refused { reason: e.clone() },
+                        &tx.provenance,
+                        vec![],
+                        vec![],
+                        vec![],
+                    );
                     return Outcome::Refused { reason: e };
                 }
             };
             let post = match op {
-                Op::Write { content, .. } => FileState::File { content: content.clone() },
+                Op::Write { content, .. } => FileState::File {
+                    content: content.clone(),
+                },
                 Op::Remove { .. } => FileState::Absent,
                 Op::Mkdir { .. } => FileState::Dir,
             };
             prepared.push((rel, full, pre, post));
         }
 
-        let mut applied = 0usize;
-        for (i, op) in tx.ops.iter().enumerate() {
+        for (applied, (i, op)) in tx.ops.iter().enumerate().enumerate() {
             let full = &prepared[i].1;
             let result: Result<(), ()> = match op {
                 Op::Write { content, .. } => {
@@ -424,17 +504,32 @@ impl TxLayer {
                     Op::Write { .. } => "write failed",
                     Op::Remove { .. } => "remove failed",
                     Op::Mkdir { .. } => "mkdir failed",
-                }.to_string();
-                self.rollback(&prepared, applied, &tx.digest, &tx.intent, &tx.provenance, &reason);
+                }
+                .to_string();
+                self.rollback(
+                    &prepared,
+                    applied,
+                    &tx.digest,
+                    &tx.intent,
+                    &tx.provenance,
+                    &reason,
+                );
                 return Outcome::RolledBack { reason };
             }
-            applied += 1;
         }
 
         let paths = prepared.iter().map(|p| p.0.clone()).collect();
         let preimages = prepared.iter().map(|p| p.2.clone()).collect();
         let postimages = prepared.iter().map(|p| p.3.clone()).collect();
-        self.append_journal(&tx.digest, &tx.intent, Outcome::Applied, &tx.provenance, paths, preimages, postimages);
+        self.append_journal(
+            &tx.digest,
+            &tx.intent,
+            Outcome::Applied,
+            &tx.provenance,
+            paths,
+            preimages,
+            postimages,
+        );
         Outcome::Applied
     }
 
@@ -450,7 +545,17 @@ impl TxLayer {
         for (_, full, pre, _) in prepared.iter().take((applied + 1).min(prepared.len())) {
             let _ = Self::restore_state(full, pre);
         }
-        self.append_journal(digest, intent, Outcome::RolledBack { reason: reason.to_string() }, provenance, vec![], vec![], vec![]);
+        self.append_journal(
+            digest,
+            intent,
+            Outcome::RolledBack {
+                reason: reason.to_string(),
+            },
+            provenance,
+            vec![],
+            vec![],
+            vec![],
+        );
     }
 
     /// List the journal. The truth (I3).
@@ -458,11 +563,35 @@ impl TxLayer {
         &self.journal.entries
     }
 
+    /// Retain only the newest `keep` entries. Returns how many were pruned.
+    /// Pruned transactions can no longer be reverted, so keep enough history.
+    pub fn prune(&mut self, keep: usize) -> usize {
+        let len = self.journal.entries.len();
+        if keep >= len {
+            return 0;
+        }
+        let drop = len - keep;
+        self.journal.entries.drain(0..drop);
+        self.rewrite_journal();
+        drop
+    }
+
     /// Revert the most recent applied transaction by restoring its pre-images.
     pub fn revert_last(&mut self) -> Outcome {
-        let last = match self.journal.entries.iter().rev().find(|e| e.outcome == Outcome::Applied).cloned() {
+        let last = match self
+            .journal
+            .entries
+            .iter()
+            .rev()
+            .find(|e| e.outcome == Outcome::Applied)
+            .cloned()
+        {
             Some(e) => e,
-            None => return Outcome::Refused { reason: "nothing to revert".into() },
+            None => {
+                return Outcome::Refused {
+                    reason: "nothing to revert".into(),
+                }
+            }
         };
         let mut ops: Vec<Op> = Vec::new();
         if last.preimages.len() == last.paths.len() && !last.preimages.is_empty() {
@@ -475,21 +604,42 @@ impl TxLayer {
                             }
                         }
                     }
-                    FileState::File { content } => ops.push(Op::Write { path: p.clone(), content: content.clone() }),
+                    FileState::File { content } => ops.push(Op::Write {
+                        path: p.clone(),
+                        content: content.clone(),
+                    }),
                     FileState::Dir => ops.push(Op::Mkdir { path: p.clone() }),
                 }
             }
         } else {
             // Legacy entries without pre-images: best effort removal.
-            ops = last.paths.iter().map(|p| Op::Remove { path: p.clone() }).collect();
+            ops = last
+                .paths
+                .iter()
+                .map(|p| Op::Remove { path: p.clone() })
+                .collect();
         }
         if ops.is_empty() {
             return Outcome::Applied;
         }
-        let tx = Transaction::new(format!("revert: {}", last.intent), vec![], ops, None, last.provenance.clone());
+        let tx = Transaction::new(
+            format!("revert: {}", last.intent),
+            vec![],
+            ops,
+            None,
+            last.provenance.clone(),
+        );
         match self.apply(&tx) {
             Outcome::RolledBack { .. } => {
-                self.append_journal(&tx.digest, &tx.intent, Outcome::Applied, &tx.provenance, vec![], vec![], vec![]);
+                self.append_journal(
+                    &tx.digest,
+                    &tx.intent,
+                    Outcome::Applied,
+                    &tx.provenance,
+                    vec![],
+                    vec![],
+                    vec![],
+                );
                 Outcome::Applied
             }
             other => other,
@@ -546,7 +696,13 @@ impl TxLayer {
         if ops.is_empty() {
             return Outcome::Applied;
         }
-        let tx = Transaction::new("reconcile journal with system", vec![], ops, None, "system:reconcile");
+        let tx = Transaction::new(
+            "reconcile journal with system",
+            vec![],
+            ops,
+            None,
+            "system:reconcile",
+        );
         self.apply(&tx)
     }
 }
@@ -562,13 +718,59 @@ mod tests {
     }
 
     #[test]
+    fn extended_preconditions_check_file_size_and_sha256() {
+        let root = tmp("pre-ext");
+        fs::write(root.join("data.txt"), b"abc").unwrap();
+        fs::create_dir_all(root.join("dir")).unwrap();
+        let hash = format!("{:x}", Sha256::digest(b"abc"));
+        let mut txl = TxLayer::new(&root, root.join("journal.json"));
+        let good = Transaction::new(
+            "write ok",
+            vec![
+                "is_file:data.txt".into(),
+                "is_dir:dir".into(),
+                "size_lt:10:data.txt".into(),
+                format!("sha256:{hash}:data.txt"),
+            ],
+            vec![Op::Write {
+                path: "out.txt".into(),
+                content: b"ok".to_vec(),
+            }],
+            None,
+            "test",
+        );
+        assert_eq!(txl.apply(&good), Outcome::Applied);
+        for bad in [
+            "is_dir:data.txt".to_string(),
+            "size_lt:3:data.txt".to_string(),
+            format!("sha256:{}:data.txt", "0".repeat(64)),
+        ] {
+            let tx = Transaction::new(
+                "write bad",
+                vec![bad],
+                vec![Op::Write {
+                    path: "bad.txt".into(),
+                    content: b"no".to_vec(),
+                }],
+                None,
+                "test",
+            );
+            assert!(matches!(txl.apply(&tx), Outcome::Refused { .. }));
+        }
+        assert!(!root.join("bad.txt").exists());
+    }
+
+    #[test]
     fn apply_write_then_rollback_on_bad_precondition() {
         let root = tmp("pre");
         let mut txl = TxLayer::new(&root, root.join("journal.json"));
         let tx = Transaction::new(
             "write hello",
             vec!["absent:hello.txt".into()],
-            vec![Op::Write { path: "hello.txt".into(), content: b"hi".to_vec() }],
+            vec![Op::Write {
+                path: "hello.txt".into(),
+                content: b"hi".to_vec(),
+            }],
             None,
             "test",
         );
@@ -579,7 +781,10 @@ mod tests {
         let tx2 = Transaction::new(
             "write again",
             vec!["absent:hello.txt".into()],
-            vec![Op::Write { path: "hello.txt".into(), content: b"bye".to_vec() }],
+            vec![Op::Write {
+                path: "hello.txt".into(),
+                content: b"bye".to_vec(),
+            }],
             None,
             "test",
         );
@@ -604,7 +809,9 @@ mod tests {
         let tx = Transaction::new(
             "delete dir",
             vec![],
-            vec![Op::Remove { path: "x.txt".into() }],
+            vec![Op::Remove {
+                path: "x.txt".into(),
+            }],
             Some("removes x.txt, irreversible".into()),
             "t",
         );
@@ -632,11 +839,29 @@ mod tests {
         let _ = fs::remove_file(&outside);
         let mut txl = TxLayer::new(&root, root.join("journal.json"));
 
-        let abs = Transaction::new("abs", vec![], vec![Op::Write { path: "/tmp/marta-abs-escape".into(), content: b"x".to_vec() }], None, "t");
+        let abs = Transaction::new(
+            "abs",
+            vec![],
+            vec![Op::Write {
+                path: "/tmp/marta-abs-escape".into(),
+                content: b"x".to_vec(),
+            }],
+            None,
+            "t",
+        );
         assert!(matches!(txl.apply(&abs), Outcome::Refused { .. }));
         assert!(!Path::new("/tmp/marta-abs-escape").exists());
 
-        let parent = Transaction::new("parent", vec![], vec![Op::Write { path: "../marta-escape-sentinel.txt".into(), content: b"x".to_vec() }], None, "t");
+        let parent = Transaction::new(
+            "parent",
+            vec![],
+            vec![Op::Write {
+                path: "../marta-escape-sentinel.txt".into(),
+                content: b"x".to_vec(),
+            }],
+            None,
+            "t",
+        );
         assert!(matches!(txl.apply(&parent), Outcome::Refused { .. }));
         assert!(!outside.exists());
 
@@ -645,14 +870,35 @@ mod tests {
             let out_dir = tmp("safe-outside");
             let link = root.join("link");
             let _ = std::os::unix::fs::symlink(&out_dir, &link);
-            let sym = Transaction::new("sym", vec![], vec![Op::Write { path: "link/evil.txt".into(), content: b"x".to_vec() }], None, "t");
+            let sym = Transaction::new(
+                "sym",
+                vec![],
+                vec![Op::Write {
+                    path: "link/evil.txt".into(),
+                    content: b"x".to_vec(),
+                }],
+                None,
+                "t",
+            );
             assert!(matches!(txl.apply(&sym), Outcome::Refused { .. }));
             assert!(!out_dir.join("evil.txt").exists());
         }
 
-        let ok = Transaction::new("ok", vec![], vec![Op::Write { path: "nested/ok.txt".into(), content: b"ok".to_vec() }], None, "t");
+        let ok = Transaction::new(
+            "ok",
+            vec![],
+            vec![Op::Write {
+                path: "nested/ok.txt".into(),
+                content: b"ok".to_vec(),
+            }],
+            None,
+            "t",
+        );
         assert_eq!(txl.apply(&ok), Outcome::Applied);
-        assert_eq!(fs::read_to_string(root.join("nested/ok.txt")).unwrap(), "ok");
+        assert_eq!(
+            fs::read_to_string(root.join("nested/ok.txt")).unwrap(),
+            "ok"
+        );
     }
 
     #[test]
@@ -661,17 +907,43 @@ mod tests {
         fs::write(root.join("old.txt"), b"before").unwrap();
         let mut txl = TxLayer::new(&root, root.join("journal.json"));
 
-        let overwrite = Transaction::new("overwrite", vec![], vec![Op::Write { path: "old.txt".into(), content: b"after".to_vec() }], None, "t");
+        let overwrite = Transaction::new(
+            "overwrite",
+            vec![],
+            vec![Op::Write {
+                path: "old.txt".into(),
+                content: b"after".to_vec(),
+            }],
+            None,
+            "t",
+        );
         assert_eq!(txl.apply(&overwrite), Outcome::Applied);
         assert_eq!(txl.revert_last(), Outcome::Applied);
         assert_eq!(fs::read_to_string(root.join("old.txt")).unwrap(), "before");
 
-        let create = Transaction::new("create", vec![], vec![Op::Write { path: "new.txt".into(), content: b"new".to_vec() }], None, "t");
+        let create = Transaction::new(
+            "create",
+            vec![],
+            vec![Op::Write {
+                path: "new.txt".into(),
+                content: b"new".to_vec(),
+            }],
+            None,
+            "t",
+        );
         assert_eq!(txl.apply(&create), Outcome::Applied);
         assert_eq!(txl.revert_last(), Outcome::Applied);
         assert!(!root.join("new.txt").exists());
 
-        let remove = Transaction::new("remove", vec![], vec![Op::Remove { path: "old.txt".into() }], None, "t");
+        let remove = Transaction::new(
+            "remove",
+            vec![],
+            vec![Op::Remove {
+                path: "old.txt".into(),
+            }],
+            None,
+            "t",
+        );
         assert_eq!(txl.apply(&remove), Outcome::Applied);
         assert_eq!(txl.revert_last(), Outcome::Applied);
         assert_eq!(fs::read_to_string(root.join("old.txt")).unwrap(), "before");
@@ -682,8 +954,32 @@ mod tests {
         let root = tmp("torn");
         let jp = root.join("journal.json");
         let mut txl = TxLayer::new(&root, jp.clone());
-        assert_eq!(txl.apply(&Transaction::new("one", vec![], vec![Op::Write { path: "a.txt".into(), content: b"1".to_vec() }], None, "t")), Outcome::Applied);
-        assert_eq!(txl.apply(&Transaction::new("two", vec![], vec![Op::Write { path: "b.txt".into(), content: b"2".to_vec() }], None, "t")), Outcome::Applied);
+        assert_eq!(
+            txl.apply(&Transaction::new(
+                "one",
+                vec![],
+                vec![Op::Write {
+                    path: "a.txt".into(),
+                    content: b"1".to_vec()
+                }],
+                None,
+                "t"
+            )),
+            Outcome::Applied
+        );
+        assert_eq!(
+            txl.apply(&Transaction::new(
+                "two",
+                vec![],
+                vec![Op::Write {
+                    path: "b.txt".into(),
+                    content: b"2".to_vec()
+                }],
+                None,
+                "t"
+            )),
+            Outcome::Applied
+        );
         drop(txl);
         let mut f = OpenOptions::new().append(true).open(&jp).unwrap();
         writeln!(f, "{{\"seq\":3,\"digest\":\"broken").unwrap();
@@ -692,7 +988,19 @@ mod tests {
         let mut restored = TxLayer::new(&root, jp.clone()).load();
         assert_eq!(restored.list().len(), 2);
         assert!(restored.journal_warning().is_some());
-        assert_eq!(restored.apply(&Transaction::new("three", vec![], vec![Op::Write { path: "c.txt".into(), content: b"3".to_vec() }], None, "t")), Outcome::Applied);
+        assert_eq!(
+            restored.apply(&Transaction::new(
+                "three",
+                vec![],
+                vec![Op::Write {
+                    path: "c.txt".into(),
+                    content: b"3".to_vec()
+                }],
+                None,
+                "t"
+            )),
+            Outcome::Applied
+        );
         let reloaded = TxLayer::new(&root, jp).load();
         assert_eq!(reloaded.list().len(), 3);
     }
@@ -711,13 +1019,25 @@ mod tests {
     fn reconcile_reverts_divergence() {
         let root = tmp("reconcile");
         let mut txl = TxLayer::new(&root, root.join("journal.json"));
-        let tx = Transaction::new("write", vec![], vec![Op::Write { path: "state.txt".into(), content: b"journal".to_vec() }], None, "t");
+        let tx = Transaction::new(
+            "write",
+            vec![],
+            vec![Op::Write {
+                path: "state.txt".into(),
+                content: b"journal".to_vec(),
+            }],
+            None,
+            "t",
+        );
         assert_eq!(txl.apply(&tx), Outcome::Applied);
         assert!(txl.journal_issues().is_empty());
         fs::write(root.join("state.txt"), b"tampered").unwrap();
         assert_eq!(txl.journal_issues().len(), 1);
         assert_eq!(txl.reconcile(), Outcome::Applied);
-        assert_eq!(fs::read_to_string(root.join("state.txt")).unwrap(), "journal");
+        assert_eq!(
+            fs::read_to_string(root.join("state.txt")).unwrap(),
+            "journal"
+        );
         assert!(txl.journal_issues().is_empty());
     }
 }

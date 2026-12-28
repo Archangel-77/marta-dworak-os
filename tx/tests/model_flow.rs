@@ -52,7 +52,11 @@ exit 1
 }
 
 fn path_with(bin: &Path) -> String {
-    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
 }
 
 #[test]
@@ -86,18 +90,43 @@ fn talk_runs_constructs_ambiguity_and_refuses_escape() {
     }
     let out = child.wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "marta talk failed: {}", String::from_utf8_lossy(&out.stderr));
-    assert!(!root.join("note.txt").exists(), "remove should have removed note.txt");
-    assert_eq!(fs::read_to_string(root.join(".marta/disk.bind")).unwrap(), "fast");
-    assert_eq!(fs::read_to_string(root.join(".marta/assert-1.rule")).unwrap(), "backup succeeds");
+    assert!(
+        out.status.success(),
+        "marta talk failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(
+        !root.join("note.txt").exists(),
+        "remove should have removed note.txt"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(".marta/disk.bind")).unwrap(),
+        "fast"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join(".marta/assert-1.rule")).unwrap(),
+        "backup succeeds"
+    );
     assert!(root.join("persist.json").exists());
     assert_eq!(fs::read_to_string(root.join("low.txt")).unwrap(), "x");
-    assert!(!base.join("escape.txt").exists(), "hostile path escaped root");
+    assert!(
+        !base.join("escape.txt").exists(),
+        "hostile path escaped root"
+    );
     assert!(stdout.contains("resolved:"), "resolve missing: {stdout}");
-    assert!(stdout.contains("One question:"), "clarification missing: {stdout}");
-    assert!(stdout.contains("unsafe path refused"), "safe path refusal missing: {stdout}");
+    assert!(
+        stdout.contains("One question:"),
+        "clarification missing: {stdout}"
+    );
+    assert!(
+        stdout.contains("unsafe path refused"),
+        "safe path refusal missing: {stdout}"
+    );
     assert!(stdout.contains("bound disk"), "bind missing: {stdout}");
-    assert!(stdout.contains("asserted backup succeeds"), "assert missing: {stdout}");
+    assert!(
+        stdout.contains("asserted backup succeeds"),
+        "assert missing: {stdout}"
+    );
     let _ = fs::remove_dir_all(&base);
 }
 
@@ -123,8 +152,14 @@ fn full_mode_falls_back_to_reduced_when_full_missing() {
     let out = child.wait_with_output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success());
-    assert!(stdout.contains("full model not local; using reduced model"), "fallback notice missing: {stdout}");
-    assert!(stdout.contains("reduced mode"), "reduced mode not announced: {stdout}");
+    assert!(
+        stdout.contains("full model not local; using reduced model"),
+        "fallback notice missing: {stdout}"
+    );
+    assert!(
+        stdout.contains("reduced mode"),
+        "reduced mode not announced: {stdout}"
+    );
     assert_eq!(fs::read_to_string(root.join("note.txt")).unwrap(), "hello");
     let _ = fs::remove_dir_all(&base);
 }

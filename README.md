@@ -66,30 +66,40 @@ sudo dd if=/opt/marta/marta-usb.img of=/dev/sdX bs=4M status=progress conv=fsync
 
 The USB image is GPT with a FAT32 ESP carrying GRUB (BIOS and UEFI), the
 kernel, and the installer initrd. When booted from USB, the installer skips the
-removable boot stick and writes the floor to the first internal disk; pass
-`marta.target=/dev/sdX` on the kernel command line to choose a different target.
+removable boot stick, lists internal disks >= 8 GiB, asks when there are
+several, and installs to the chosen one; pass `marta.target=/dev/sdX` on the
+kernel command line to choose a target or `marta.yes=1` for unattended
+single-disk mode. Platform-specific USB writing is in
+[INSTALL.md](INSTALL.md#writing-usb-on-windows-linux-macos).
 
 ## Build and test the crate
 
 ```bash
 cd tx
-cargo test          # 19 tests
-cargo run --bin harness   # no-model transaction harness, 9 checks
-cargo run --bin daemon    # live: utterance -> transaction -> journal
+cargo test                 # unit + CLI + model-flow tests
+cargo run --bin harness    # no-model transaction harness
+cargo run --bin daemon     # live: utterance -> transaction -> journal
 ```
 
-The daemon needs a local `ollama` serving `qwen2.5:7b-instruct-q4_K_M`.
+The daemon uses local `ollama` (reduced `qwen2.5:0.5b` is bundled in the floor;
+full `qwen2.5:7b-instruct-q4_K_M` is optional via `marta model full`).
 
 ## The marta CLI
 
+See [docs/commands.md](docs/commands.md) for the full reference. Common
+commands:
+
 ```bash
-cargo build --release --bin marta
-./target/release/marta help     # all subcommands
-./target/release/marta mode     # show/set mode tier
-./target/release/marta revert   # undo last transaction
-./target/release/marta log      # journal tail
-./target/release/marta upgrade  # apply new floor image, keep previous
-./target/release/marta why      # explain last decision
+marta status                  # person, mode, model, queue, journal
+marta mode cautious           # set/reduce vocabulary tier
+marta model status            # model/backend/GPU diagnostics
+marta bind set disk fast      # persistent binding
+marta assert add exists:note.txt
+marta log / history / explain
+marta verify / export / import / prune
+marta revert                  # undo last transaction
+marta why / why-model         # explain last decision / model selection
+marta upgrade <image>         # switch floor image, keep previous
 ```
 
 ## The three invariants
@@ -102,5 +112,14 @@ cargo build --release --bin marta
 
 - Automated QEMU checks: `bash check-os.sh /opt/marta/floor.raw` (BIOS + UEFI).
 - Physical-machine checklist: [HARDWARE_TEST.md](HARDWARE_TEST.md); on-device
-  report: `marta-doctor`.
+  report: `marta-doctor`; compatibility matrix:
+  [docs/hardware-compatibility.md](docs/hardware-compatibility.md); reports:
+  [docs/hardware-reports/](docs/hardware-reports/).
+- Architecture and commands: [docs/architecture.md](docs/architecture.md),
+  [docs/commands.md](docs/commands.md), demo:
+  [docs/demo-session.md](docs/demo-session.md).
+- Building/releasing/offline: [docs/building.md](docs/building.md),
+  [INSTALL.md](INSTALL.md); Secure Boot: [docs/SECURE_BOOT.md](docs/SECURE_BOOT.md).
+- Contributing/security: [CONTRIBUTING.md](CONTRIBUTING.md),
+  [SECURITY.md](SECURITY.md), [CHANGELOG.md](CHANGELOG.md).
 - License: [MIT](LICENSE).

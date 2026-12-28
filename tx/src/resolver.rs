@@ -56,7 +56,10 @@ pub fn effective_mode(root: impl AsRef<Path>) -> (Mode, Resolver) {
 pub fn clarification_question(p: &Proposal) -> Option<String> {
     if p.confidence.map(|c| c < 0.5).unwrap_or(false) {
         let target = p.path.clone().unwrap_or_else(|| "that".into());
-        Some(format!("One question: did you mean to {} {}?", p.construct, target))
+        Some(format!(
+            "One question: did you mean to {} {}?",
+            p.construct, target
+        ))
     } else {
         None
     }
@@ -68,7 +71,9 @@ pub struct Resolver {
 
 impl Resolver {
     pub fn new(model: impl Into<String>) -> Self {
-        Resolver { model: model.into() }
+        Resolver {
+            model: model.into(),
+        }
     }
 
     /// Ask the local model to resolve an utterance into a Proposal.
@@ -95,8 +100,11 @@ impl Resolver {
         // Construct drift guard: a write/change/remove utterance must be
         // "transact", never "resolve". Re-ask once if it contradicts.
         let lower = utterance.to_lowercase();
-        let wants_write = lower.contains("write") || lower.contains("create")
-            || lower.contains("change") || lower.contains("remove") || lower.contains("delete");
+        let wants_write = lower.contains("write")
+            || lower.contains("create")
+            || lower.contains("change")
+            || lower.contains("remove")
+            || lower.contains("delete");
         if wants_write && p.construct == "resolve" {
             p = self.ask(utterance, context, Some("resolve"))?;
         }
@@ -105,9 +113,7 @@ impl Resolver {
 
     pub fn model_available(&self) -> bool {
         match Command::new("ollama").args(["list"]).output() {
-            Ok(o) if o.status.success() => {
-                String::from_utf8_lossy(&o.stdout).contains(&self.model)
-            }
+            Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).contains(&self.model),
             _ => false,
         }
     }
@@ -168,11 +174,21 @@ impl Resolver {
                 Some(path) => {
                     let lower = p.intent.to_lowercase();
                     if let Some(content) = &p.content {
-                        vec![Op::Write { path: path.clone().into(), content: content.as_bytes().to_vec() }]
+                        vec![Op::Write {
+                            path: path.clone().into(),
+                            content: content.as_bytes().to_vec(),
+                        }]
                     } else if lower.contains("remove") || lower.contains("delete") {
-                        vec![Op::Remove { path: path.clone().into() }]
-                    } else if lower.contains("mkdir") || lower.contains("directory") || lower.contains("folder") {
-                        vec![Op::Mkdir { path: path.clone().into() }]
+                        vec![Op::Remove {
+                            path: path.clone().into(),
+                        }]
+                    } else if lower.contains("mkdir")
+                        || lower.contains("directory")
+                        || lower.contains("folder")
+                    {
+                        vec![Op::Mkdir {
+                            path: path.clone().into(),
+                        }]
                     } else {
                         vec![]
                     }
@@ -181,60 +197,115 @@ impl Resolver {
             },
             _ => vec![],
         };
-        Transaction::new(
-            p.intent.clone(),
-            vec![],
-            ops,
-            p.cost.clone(),
-            format!("resolver:{}", self.model),
-        )
+        let mut provenance = format!("resolver:{}", self.model);
+        if let Some(c) = p.confidence {
+            provenance.push_str(&format!(" conf:{c:.2}"));
+        }
+        Transaction::new(p.intent.clone(), vec![], ops, p.cost.clone(), provenance)
     }
 }
 
-/// Read-only Resolve: find the best path under `root` whose name matches the
-/// query tokens. Never mutates; returns None when nothing matches.
+/// Read-only Resolve: find the best path under `root` matching the query by
+/// filename and (bounded) text content. Never mutates; returns None when
+/// nothing matches. Skips VCS/build trees and files larger than 1 MiB.
 pub fn find_match(root: &std::path::Path, query: &str) -> Option<std::path::PathBuf> {
-    let tokens: Vec<String> = query
+    let mut tokens: Vec<String> = query
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| s.len() >= 2)
         .map(|s| s.to_string())
         .collect();
+    let aliases: &[(&str, &str)] = &[
+        ("photos", "picture"),
+        ("photos", "dcim"),
+        ("logs", "log"),
+        ("docs", "document"),
+    ];
+    for (from, to) in aliases {
+        if tokens.iter().any(|t| t == from) && !tokens.iter().any(|t| t == to) {
+            tokens.push((*to).to_string());
+        }
+    }
     if tokens.is_empty() {
         return None;
     }
-    fn walk(dir: &std::path::Path, root: &std::path::Path, tokens: &[String], best: &mut Option<(usize, std::path::PathBuf)>) {
-        let entries = match std::fs::read_dir(dir) {
-            Ok(e) => e,
-            Err(_) => return,
+    let mut visited = 0usize;
+    let mut best: Option<(usize, usize, std::time::SystemTime, std::path::PathBuf)> = None;
+    fn content_score(path: &std::path::Path, tokens: &[String]) -> usize {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return 0;
+        };
+        if !meta.is_file() || meta.len() > 1_048_576 {
+            return 0;
+        }
+        let Ok(bytes) = std::fs::read(path) else {
+            return 0;
+        };
+        if bytes[..bytes.len().min(1024)].contains(&0) {
+            return 0;
+        }
+        let text = String::from_utf8_lossy(&bytes).to_lowercase();
+        tokens.iter().filter(|t| text.contains(t.as_str())).count()
+    }
+    fn walk(
+        dir: &std::path::Path,
+        tokens: &[String],
+        visited: &mut usize,
+        best: &mut Option<(usize, usize, std::time::SystemTime, std::path::PathBuf)>,
+    ) {
+        if *visited >= 5000 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
         };
         for entry in entries.flatten() {
+            if *visited >= 5000 {
+                break;
+            }
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().to_lowercase();
-            if name == "target" || name == ".git" {
+            if matches!(
+                name.as_str(),
+                ".git" | "target" | "node_modules" | ".cache" | "proc" | "sys" | "dev"
+            ) {
                 continue;
             }
-            let score = tokens.iter().filter(|t| name.contains(t.as_str())).count();
+            *visited += 1;
+            let is_dir = path.is_dir();
+            let name_score = tokens.iter().filter(|t| name.contains(t.as_str())).count();
+            let score = name_score * 2
+                + if is_dir {
+                    0
+                } else {
+                    content_score(&path, tokens)
+                };
             if score > 0 {
-                let depth = path.strip_prefix(root).map(|p| p.components().count()).unwrap_or(usize::MAX);
+                let depth = path.components().count();
+                let modified = entry
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .unwrap_or(std::time::UNIX_EPOCH);
                 let better = match best {
-                    Some((best_score, best_path)) => {
-                        score > *best_score || (score == *best_score && depth < best_path.strip_prefix(root).map(|p| p.components().count()).unwrap_or(usize::MAX))
+                    Some((best_score, best_depth, best_time, _)) => {
+                        score > *best_score
+                            || (score == *best_score
+                                && (depth < *best_depth
+                                    || (depth == *best_depth && modified > *best_time)))
                     }
                     None => true,
                 };
                 if better {
-                    *best = Some((score, path.clone()));
+                    *best = Some((score, depth, modified, path.clone()));
                 }
             }
-            if path.is_dir() {
-                walk(&path, root, tokens, best);
+            if is_dir {
+                walk(&path, tokens, visited, best);
             }
         }
     }
-    let mut best = None;
-    walk(root, root, &tokens, &mut best);
-    best.map(|(_, p)| p)
+    walk(root, &tokens, &mut visited, &mut best);
+    best.map(|(_, _, _, p)| p)
 }
 
 #[cfg(test)]
@@ -277,7 +348,12 @@ mod tests {
             cost: Some("removes old.txt".into()),
             confidence: None,
         };
-        assert_eq!(r.to_transaction(&remove).ops, vec![Op::Remove { path: "old.txt".into() }]);
+        assert_eq!(
+            r.to_transaction(&remove).ops,
+            vec![Op::Remove {
+                path: "old.txt".into()
+            }]
+        );
         let mkdir = Proposal {
             intent: "create directory archive".into(),
             construct: "transact".into(),
@@ -286,7 +362,12 @@ mod tests {
             cost: None,
             confidence: None,
         };
-        assert_eq!(r.to_transaction(&mkdir).ops, vec![Op::Mkdir { path: "archive".into() }]);
+        assert_eq!(
+            r.to_transaction(&mkdir).ops,
+            vec![Op::Mkdir {
+                path: "archive".into()
+            }]
+        );
     }
 
     #[test]
@@ -298,6 +379,12 @@ mod tests {
         std::fs::write(root.join("notes.txt"), b"note").unwrap();
         let found = find_match(&root, "the log where nginx complained about the cert").unwrap();
         assert!(found.ends_with("logs/nginx-cert-error.log"));
+        std::fs::write(root.join("logs/readme.txt"), b"alpha beta").unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        std::fs::write(root.join(".git/config"), b"uniquetoken").unwrap();
+        let content = find_match(&root, "alpha").unwrap();
+        assert!(content.ends_with("logs/readme.txt"));
+        assert!(find_match(&root, "uniquetoken").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -313,7 +400,10 @@ mod tests {
         };
         let q = clarification_question(&p).unwrap();
         assert!(q.starts_with("One question:"));
-        let sure = Proposal { confidence: Some(0.9), ..p };
+        let sure = Proposal {
+            confidence: Some(0.9),
+            ..p
+        };
         assert!(clarification_question(&sure).is_none());
     }
 

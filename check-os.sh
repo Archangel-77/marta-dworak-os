@@ -7,7 +7,15 @@ IMG=${1:-/opt/marta/floor.raw}
 WORK=$(mktemp -d /tmp/marta-check.XXXXXX)
 trap 'rm -rf "$WORK"' EXIT
 KVM=""
-if [ -w /dev/kvm ]; then KVM="-enable-kvm -cpu host"; fi
+if [ -w /dev/kvm ] && [ "${MARTA_QEMU_TCG:-0}" != "1" ]; then KVM="-enable-kvm -cpu host"; fi
+TCG=${MARTA_QEMU_TCG:-0}
+if [ "$TCG" = "1" ] || [ -z "$KVM" ]; then TCG=1; fi
+nap() {
+  if [ "$TCG" = "1" ]; then sleep $(($1 * 3)); else sleep "$1"; fi
+}
+QEMU_TIMEOUT=110
+UEFI_TIMEOUT=25
+if [ "$TCG" = "1" ]; then QEMU_TIMEOUT=400; UEFI_TIMEOUT=120; fi
 PASS=0
 FAIL=0
 check() {
@@ -23,25 +31,25 @@ check() {
 echo "== BIOS boot + in-OS checks: $IMG"
 qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/bios.qcow2"
 (
-  sleep 12; printf 'root\n'; sleep 3
-  printf 'echo ===CHECK===\n'; sleep 1
-  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer getty@tty1.service serial-getty@ttyS0.service; do echo SVC:$s=$(systemctl is-active $s); done\n'; sleep 3
-  printf 'marta mode cautious\n'; sleep 1
-  printf 'marta mode\n'; sleep 1
-  printf 'marta-doctor\n'; sleep 4
-  printf 'echo "write the word hello into note.txt" | marta\n'; sleep 25
-  printf 'echo NOTE=$(cat /var/lib/marta/note.txt 2>/dev/null)\n'; sleep 1
-  printf 'systemctl stop ollama\n'; sleep 2
-  printf 'echo "write bye" | marta\n'; sleep 2
-  printf 'echo QUEUE_BEGIN; cat /var/lib/marta/queue.jsonl; echo QUEUE_END\n'; sleep 1
-  printf 'poweroff -f\n'; sleep 2
-) | timeout 110 qemu-system-x86_64 $KVM -drive file="$WORK/bios.qcow2",if=virtio,format=qcow2 \
+  nap 12; printf 'root\n'; nap 3
+  printf 'echo ===CHECK===\n'; nap 1
+  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer marta-console.service serial-getty@ttyS0.service; do echo SVC:$s=$(systemctl is-active $s); done\n'; nap 3
+  printf 'marta mode cautious\n'; nap 1
+  printf 'marta mode\n'; nap 1
+  printf 'marta-doctor\n'; nap 4
+  printf 'echo "write the word hello into note.txt" | marta\n'; nap 35
+  printf 'echo NOTE=$(cat /var/lib/marta/note.txt 2>/dev/null)\n'; nap 1
+  printf 'systemctl stop ollama\n'; nap 2
+  printf 'echo "write bye" | marta\n'; nap 2
+  printf 'echo QUEUE_BEGIN; cat /var/lib/marta/queue.jsonl; echo QUEUE_END\n'; nap 1
+  printf 'poweroff -f\n'; nap 2
+) | timeout "$QEMU_TIMEOUT" qemu-system-x86_64 $KVM -drive file="$WORK/bios.qcow2",if=virtio,format=qcow2 \
   -boot c -nographic -no-reboot -m 2G -smp 4 > "$WORK/bios.log" 2>&1
 check "$WORK/bios.log" "Genesis login:" "BIOS: passwordless login prompt on ttyS0"
 check "$WORK/bios.log" "SVC:marta-daemon.service=active" "service: marta-daemon active"
 check "$WORK/bios.log" "SVC:ollama.service=active" "service: ollama active"
 check "$WORK/bios.log" "SVC:marta-watchdog.timer=active" "service: marta-watchdog.timer active"
-check "$WORK/bios.log" "SVC:getty@tty1.service=active" "service: getty@tty1 active"
+check "$WORK/bios.log" "SVC:marta-console.service=active" "service: marta-console active on tty1"
 check "$WORK/bios.log" "SVC:serial-getty@ttyS0.service=active" "service: serial-getty@ttyS0 active"
 check "$WORK/bios.log" "mode: cautious" "mode: cautious persists across calls"
 check "$WORK/bios.log" "reduced mode" "mode: reduced vocabulary announced"
@@ -54,7 +62,7 @@ check "$WORK/bios.log" "QUEUE_END" "queue file readable"
 echo "== UEFI boot: $IMG"
 qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/uefi.qcow2"
 if [ -f /usr/share/ovmf/OVMF.fd ]; then
-  timeout 25 qemu-system-x86_64 $KVM -bios /usr/share/ovmf/OVMF.fd \
+  timeout "$UEFI_TIMEOUT" qemu-system-x86_64 $KVM -bios /usr/share/ovmf/OVMF.fd \
     -drive file="$WORK/uefi.qcow2",if=virtio,format=qcow2 -nographic -no-reboot \
     -m 2G -smp 4 > "$WORK/uefi.log" 2>&1
   check "$WORK/uefi.log" "Genesis login:" "UEFI: reaches login prompt"

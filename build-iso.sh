@@ -20,12 +20,13 @@ mkdir -p /tmp/marta-init/dev /tmp/marta-init/proc /tmp/marta-init/sys /tmp/marta
 cp /opt/marta/floor/boot/vmlinuz /tmp/marta-iso/boot/vmlinuz
 # Keep the gzipped floor outside the initrd so GRUB's BIOS initrd limit is not hit.
 gzip -9 -c "$IMG" > /tmp/marta-iso/marta/floor.raw.gz
+sha256sum /tmp/marta-iso/marta/floor.raw.gz | awk '{print $1}' > /tmp/marta-iso/marta/floor.raw.sha256
 
 # Installer initrd: static busybox + disk modules + a tiny init that writes the floor to disk.
 # The stock Debian initrd ignores marta.inst=1, so the install entry boots
 # this one instead.
 cp /bin/busybox /tmp/marta-init/busybox
-for app in sh mount ls head zcat dd sync sleep cat mknod modprobe insmod lsmod; do
+for app in sh mount ls head zcat gzip sha256sum dd sync sleep cat mknod modprobe insmod lsmod; do
   ln -sf /busybox /tmp/marta-init/bin/$app
 done
 cp -a "/lib/modules/$KVER" /tmp/marta-init/lib/modules/
@@ -69,36 +70,82 @@ if [ -n "$SRC_DEV" ]; then
   done
 fi
 TARGET=""
+YES=0
 for x in $(cat /proc/cmdline); do
-  case "$x" in marta.target=*) TARGET="${x#marta.target=}" ;; esac
+  case "$x" in
+    marta.target=*) TARGET="${x#marta.target=}" ;;
+    marta.yes=1) YES=1 ;;
+  esac
+done
+CANDIDATES=""
+COUNT=0
+for d in /sys/block/*; do
+  name="${d##*/}"
+  case "$name" in loop*|ram*|zram*|sr*|fd*|dm-*|md*|nbd*) continue ;; esac
+  if [ -n "$SRC_DISK" ] && [ "/dev/$name" = "$SRC_DISK" ]; then continue; fi
+  [ -r "$d/removable" ] || continue
+  [ "$(cat "$d/removable" 2>/dev/null)" = "0" ] || continue
+  [ -b "/dev/$name" ] || continue
+  sz=$(cat "$d/size" 2>/dev/null || echo 0)
+  [ "$sz" -ge 16777216 ] 2>/dev/null || continue
+  CANDIDATES="$CANDIDATES /dev/$name"
+  COUNT=$((COUNT + 1))
 done
 DISK=""
 if [ -n "$TARGET" ]; then
-  DISK="$TARGET"
-else
-  for d in /sys/block/*; do
+  case " $CANDIDATES " in
+    *" $TARGET "*) DISK="$TARGET" ;;
+    *) echo "marta.target=$TARGET is not a valid internal disk >= 8 GiB - halting"; sleep 99999 ;;
+  esac
+elif [ "$COUNT" -eq 1 ]; then
+  for d in $CANDIDATES; do DISK="$d"; break; done
+elif [ "$COUNT" -gt 1 ] && [ "$YES" = "1" ]; then
+  for d in $CANDIDATES; do DISK="$d"; break; done
+  echo "marta.yes=1: choosing first eligible internal disk"
+elif [ "$COUNT" -gt 1 ]; then
+  echo "Multiple target disks found:"
+  for d in $CANDIDATES; do
     name="${d##*/}"
-    case "$name" in loop*|ram*|zram*|sr*|fd*|dm-*|md*|nbd*) continue ;; esac
-    if [ -n "$SRC_DISK" ] && [ "/dev/$name" = "$SRC_DISK" ]; then continue; fi
-    [ -r "$d/removable" ] || continue
-    [ "$(cat "$d/removable" 2>/dev/null)" = "0" ] || continue
-    [ -b "/dev/$name" ] || continue
-    sz=$(cat "$d/size" 2>/dev/null || echo 0)
-    [ "$sz" -gt 0 ] 2>/dev/null || continue
-    DISK="/dev/$name"
-    break
+    sz=$(cat "/sys/block/$name/size" 2>/dev/null || echo 0)
+    model=$(cat "/sys/block/$name/device/model" 2>/dev/null || echo unknown)
+    echo "  $d  $((sz / 2 / 1024)) MiB  $model"
   done
+  printf "Type the device path to install to (erases it): "
+  read DISK
+  case " $CANDIDATES " in
+    *" $DISK "*) ;;
+    *) echo "invalid target '$DISK' - halting"; sleep 99999 ;;
+  esac
 fi
 if [ -z "$DISK" ]; then
-  echo "no disk found - halting"
-  echo b > /proc/sysrq-trigger
+  echo "no disk >= 8 GiB found - halting"
   sleep 99999
 fi
-echo "installing from $SRC to $DISK ..."
-if ! zcat "$SRC" | dd of="$DISK" bs=4M conv=fsync; then
-  echo "dd FAILED - halting"
-  echo b > /proc/sysrq-trigger
+if [ ! -s "$SRC" ]; then
+  echo "installer payload missing or empty ($SRC) - halting"
   sleep 99999
+fi
+if ! dd if="$SRC" of="$DISK" bs=512 count=1 conv=notrunc 2>/dev/null; then
+  echo "target $DISK is not writable - halting"
+  sleep 99999
+fi
+SUM_FILE="${SRC%/*}/floor.raw.sha256"
+if [ -f "$SUM_FILE" ]; then
+  echo "verifying installer payload checksum ..."
+  want=$(cat "$SUM_FILE")
+  set -- $(sha256sum "$SRC")
+  got="$1"
+  if [ "$got" != "$want" ]; then
+    echo "payload checksum mismatch (got $got want $want) - nothing written; dropping to shell"
+    exec /bin/sh
+  fi
+else
+  echo "warning: no payload checksum manifest beside $SRC"
+fi
+echo "installing from $SRC to $DISK (erases target) ..."
+if ! zcat "$SRC" | dd of="$DISK" bs=4M conv=fsync; then
+  echo "dd FAILED - target may be partially written; dropping to shell"
+  exec /bin/sh
 fi
 sync
 echo "done. Remove the ISO and reboot."

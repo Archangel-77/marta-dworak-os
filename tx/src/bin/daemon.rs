@@ -33,7 +33,12 @@ impl Control {
         let start = entries.len().saturating_sub(20);
         entries[start..]
             .iter()
-            .map(|e| format!("#{} {:?}: {} ({})", e.seq, e.outcome, e.intent, e.provenance))
+            .map(|e| {
+                format!(
+                    "#{} {:?}: {} ({})",
+                    e.seq, e.outcome, e.intent, e.provenance
+                )
+            })
             .collect::<Vec<_>>()
             .join("\n")
     }
@@ -60,7 +65,10 @@ impl Control {
         }
         if let Some(c) = p.confidence {
             if c < 0.5 {
-                println!("One question: did you mean to {}? Taking the most probable reading.", p.construct);
+                println!(
+                    "One question: did you mean to {}? Taking the most probable reading.",
+                    p.construct
+                );
             }
         }
         let varied = self.variance.record(utterance, &p.construct);
@@ -72,13 +80,22 @@ impl Control {
             "resolve" => {
                 let query = p.path.clone().unwrap_or_else(|| utterance.to_string());
                 match find_match(&self.root, &query) {
-                    Some(path) => println!("resolved: {}", path.strip_prefix(&self.root).unwrap_or(&path).display()),
+                    Some(path) => println!(
+                        "resolved: {}",
+                        path.strip_prefix(&self.root).unwrap_or(&path).display()
+                    ),
                     None => println!("I found no match for that description"),
                 }
                 return true;
             }
             "bind" => {
-                let name = match p.path.clone() { Some(n) if !n.trim().is_empty() => n, _ => { println!("I refused: bind needs a name"); return true; } };
+                let name = match p.path.clone() {
+                    Some(n) if !n.trim().is_empty() => n,
+                    _ => {
+                        println!("I refused: bind needs a name");
+                        return true;
+                    }
+                };
                 let value = p.content.clone().unwrap_or_default();
                 let tx = self.persist.bind(name.clone(), value);
                 match self.txl.apply(&tx) {
@@ -91,8 +108,15 @@ impl Control {
                 return true;
             }
             "assert" => {
-                let rule = p.content.clone().or_else(|| p.path.clone()).unwrap_or_default();
-                if rule.trim().is_empty() { println!("I refused: assert needs a rule"); return true; }
+                let rule = p
+                    .content
+                    .clone()
+                    .or_else(|| p.path.clone())
+                    .unwrap_or_default();
+                if rule.trim().is_empty() {
+                    println!("I refused: assert needs a rule");
+                    return true;
+                }
                 let tx = self.persist.assert(rule.clone());
                 match self.txl.apply(&tx) {
                     Outcome::Applied => {
@@ -105,17 +129,29 @@ impl Control {
             }
             _ => {}
         }
-        let tx = resolver.to_transaction(&p);
+        let raw = resolver.to_transaction(&p);
+        let tx = marta_dworak_tx::Transaction::new(
+            raw.intent.clone(),
+            raw.preconditions.clone(),
+            raw.ops.clone(),
+            raw.cost.clone(),
+            format!("{} mode:{mode:?} varied:{varied}", raw.provenance),
+        );
         if tx.ops.is_empty() {
             println!("I have no operation for that — no transaction");
             return true;
         }
         if mode.confirm_irreversible() && tx.cost.is_some() {
-            println!("confirmation required in reduced mode: {}", tx.cost.clone().unwrap_or_default());
+            println!(
+                "confirmation required in reduced mode: {}",
+                tx.cost.clone().unwrap_or_default()
+            );
             return true;
         }
         match self.txl.apply(&tx) {
-            Outcome::Applied => println!("done — the journal holds {} entries", self.txl.list().len()),
+            Outcome::Applied => {
+                println!("done — the journal holds {} entries", self.txl.list().len())
+            }
             Outcome::Refused { reason } => println!("I refused: {reason}"),
             Outcome::RolledBack { reason } => println!("I rolled it back: {reason}"),
         }
@@ -190,7 +226,11 @@ fn main() {
                 }
             }
             let tmp = queue_path.with_extension("tmp");
-            let data = if remaining.is_empty() { String::new() } else { remaining.join("\n") + "\n" };
+            let data = if remaining.is_empty() {
+                String::new()
+            } else {
+                remaining.join("\n") + "\n"
+            };
             if fs::write(&tmp, data).is_ok() {
                 let _ = fs::rename(&tmp, &queue_path);
             }

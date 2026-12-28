@@ -121,8 +121,14 @@ After=local-fs.target
 [Service]
 Environment=HOME=/root
 Environment=OLLAMA_HOST=127.0.0.1:11434
+Environment=OLLAMA_MAX_LOADED_MODELS=1
+Environment=OLLAMA_KEEP_ALIVE=5m
 ExecStart=/usr/local/bin/ollama serve
 Restart=on-failure
+RestartSec=3
+OOMScoreAdjust=500
+MemoryHigh=75%
+MemoryMax=85%
 
 [Install]
 WantedBy=multi-user.target
@@ -176,6 +182,39 @@ RestartSec=2
 WantedBy=multi-user.target
 EOF
   ln -sf /etc/systemd/system/marta-daemon.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-daemon.service
+
+  # Interactive language session on tty1; exit/Ctrl-C drops to passwordless
+  # login (I2). Serial ttyS0 stays a stock getty for recovery.
+  cat > /mnt/floor/usr/local/bin/marta-console <<'EOF'
+#!/bin/sh
+trap 'exec /sbin/agetty --noclear tty1 linux' INT TERM
+/usr/local/bin/marta
+exec /sbin/agetty --noclear tty1 linux
+EOF
+  chmod 755 /mnt/floor/usr/local/bin/marta-console
+  cat > /mnt/floor/etc/systemd/system/marta-console.service <<'EOF'
+[Unit]
+Description=Marta Dworak language session on tty1
+After=marta-daemon.service ollama.service
+Conflicts=getty@tty1.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/marta-console
+StandardInput=tty
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+Restart=no
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  ln -sf /etc/systemd/system/marta-console.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-console.service
+  find /mnt/floor/etc/systemd/system -name 'getty@tty1.service' -delete 2>/dev/null || true
 fi
 rm -f "$FLOOR"/boot/initrd.img-*
 cp "/mnt/floor/boot/initrd.img-$KVER" "$FLOOR/boot/"
@@ -209,10 +248,15 @@ umount /mnt/floor
 losetup -d "$LOOP"
 sync
 
-# 5. Boot it from the disk (real GRUB chain, no -kernel) in QEMU
+# 5. Boot it from the disk (real GRUB chain, no -kernel) in QEMU and verify
+# the serial login prompt non-interactively; never leave QEMU waiting on input.
 KVM=""
 if [ -w /dev/kvm ]; then KVM="-enable-kvm -cpu host"; fi
-qemu-system-x86_64 $KVM \
+timeout 45 qemu-system-x86_64 $KVM \
   -drive file="$IMG",if=virtio,format=raw \
-  -boot c -nographic -no-reboot -m 2G -smp 4
-echo "FLOOR BUILT — Ctrl-A X to exit QEMU"
+  -boot c -nographic -no-reboot -m 2G -smp 4 > /tmp/marta-floor-boot.log 2>&1 || true
+if grep -aq "Genesis login:" /tmp/marta-floor-boot.log; then
+  echo "FLOOR BUILT — serial login prompt verified"
+else
+  echo "FLOOR BUILT — boot check did not see login prompt (see /tmp/marta-floor-boot.log; run ./check-os.sh)"
+fi

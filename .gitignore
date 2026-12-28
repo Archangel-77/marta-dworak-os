@@ -5,3 +5,4 @@ tx/target/
 *.iso
 *.img
 *.log
+/dist/
