@@ -1,10 +1,13 @@
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
+#include <gio/gio.h>
+#include <glib/gstdio.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -16,7 +19,16 @@ static GtkWidget *window_widget;
 static GtkWidget *history_view;
 static GtkWidget *entry_widget;
 static GtkWidget *send_button;
+static GtkWidget *mic_button;
 static GtkTextBuffer *history_buffer;
+static GSubprocess *recorder_proc = NULL;
+static gchar *voice_wav = NULL;
+static gchar *voice_tmpdir = NULL;
+static gboolean voice_pending_reply = FALSE;
+
+static void send_utterance(GtkWidget *widget, gpointer data);
+static void speak_reply(const char *text);
+static void voice_abort_recording(void);
 
 static void append_history(const char *prefix, const char *text) {
     GtkTextIter end;
@@ -39,10 +51,15 @@ static char *msg_response = NULL;
 
 static gboolean show_response(gpointer data) {
     (void)data;
-    append_history("Marta: ", msg_response ? msg_response : "(no reply)");
+    const char *reply = msg_response ? msg_response : "(no reply)";
+    gboolean speak = voice_pending_reply;
+    voice_pending_reply = FALSE;
+    append_history("Marta: ", reply);
+    if (speak) speak_reply(reply);
     g_free(msg_response);
     msg_response = NULL;
     gtk_widget_set_sensitive(send_button, TRUE);
+    if (mic_button) gtk_widget_set_sensitive(mic_button, TRUE);
     gtk_widget_grab_focus(entry_widget);
     return G_SOURCE_REMOVE;
 }
@@ -252,6 +269,193 @@ static void send_utterance(GtkWidget *widget, gpointer data) {
     g_thread_unref(g_thread_new("marta-ipc", worker, copy));
 }
 
+static const char *voice_helper_path(void) {
+    const char *p = getenv("MARTA_VOICE_HELPER");
+    return (p && *p) ? p : "/usr/local/bin/marta-voice";
+}
+
+static void speak_reply(const char *text) {
+    if (!text || !*text) return;
+    gchar *argv[] = {
+        (gchar *)voice_helper_path(),
+        (gchar *)"speak",
+        (gchar *)text,
+        NULL
+    };
+    GError *err = NULL;
+    GSubprocess *sp = g_subprocess_newv((const gchar * const *)argv,
+        G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &err);
+    if (sp) {
+        g_object_unref(sp);
+    } else if (err) {
+        g_error_free(err);
+    }
+}
+
+typedef struct {
+    GSubprocess *proc;
+    gchar *wav;
+    gchar *tmpdir;
+} VoiceJob;
+
+typedef struct {
+    gchar *text;
+    gchar *error;
+} VoiceResult;
+
+static gboolean voice_result_ready(gpointer data) {
+    VoiceResult *res = data;
+    gtk_widget_set_sensitive(mic_button, TRUE);
+    gtk_button_set_label(GTK_BUTTON(mic_button), "Mic");
+    gtk_widget_remove_css_class(mic_button, "recording");
+    if (res->text && *res->text) {
+        gtk_editable_set_text(GTK_EDITABLE(entry_widget), res->text);
+        voice_pending_reply = TRUE;
+        gtk_widget_set_sensitive(mic_button, FALSE);
+        send_utterance(NULL, NULL);
+    } else {
+        const char *msg = (res->error && *res->error)
+            ? res->error : "I could not hear that. Check the microphone and local voice setup.";
+        append_history("Marta: ", msg);
+    }
+    g_free(res->text);
+    g_free(res->error);
+    g_free(res);
+    return G_SOURCE_REMOVE;
+}
+
+static gpointer voice_worker(gpointer data) {
+    VoiceJob *job = data;
+    GError *err = NULL;
+    g_subprocess_wait(job->proc, NULL, &err);
+    if (err) g_error_free(err);
+
+    VoiceResult *res = g_new0(VoiceResult, 1);
+    GStatBuf st;
+    if (g_stat(job->wav, &st) != 0 || st.st_size < 100) {
+        res->error = g_strdup("I could not record anything. Check the microphone and audio permissions.");
+    } else {
+        gchar *out = NULL;
+        gchar *errout = NULL;
+        gint status = 0;
+        gchar *argv[] = {
+            (gchar *)voice_helper_path(),
+            (gchar *)"transcribe",
+            job->wav,
+            NULL
+        };
+        gboolean ok = g_spawn_sync(NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL,
+            &out, &errout, &status, &err);
+        if (!ok) {
+            res->error = g_strdup("Local speech recognition could not start. See docs/voice.md.");
+            if (err) g_error_free(err);
+        } else if (!g_spawn_check_wait_status(status, &err)) {
+            if (errout) g_strstrip(errout);
+            if (errout && *errout) res->error = g_strdup(errout);
+            else res->error = g_strdup("I could not transcribe that. Check the local voice setup (docs/voice.md).");
+            if (err) g_error_free(err);
+        } else {
+            if (out) g_strstrip(out);
+            if (out && *out) res->text = g_strdup(out);
+            else res->error = g_strdup("I heard no speech. Try again.");
+        }
+        g_free(out);
+        g_free(errout);
+    }
+    g_idle_add(voice_result_ready, res);
+    g_object_unref(job->proc);
+    g_remove(job->wav);
+    g_rmdir(job->tmpdir);
+    g_free(job->wav);
+    g_free(job->tmpdir);
+    g_free(job);
+    return NULL;
+}
+
+static void start_recording(void) {
+    if (recorder_proc) return;
+    if (!g_file_test(voice_helper_path(), G_FILE_TEST_IS_EXECUTABLE)) {
+        append_history("Marta: ", "The local voice helper is not installed. Ask the builder to enable voice in docs/voice.md.");
+        return;
+    }
+    GError *err = NULL;
+    gchar *tmpdir = g_dir_make_tmp("marta-voice-XXXXXX", &err);
+    if (!tmpdir) {
+        append_history("Marta: ", "I could not create a private folder for the microphone recording.");
+        if (err) g_error_free(err);
+        return;
+    }
+    gchar *wav = g_build_filename(tmpdir, "utterance.wav", NULL);
+    gchar *argv[] = {
+        (gchar *)voice_helper_path(),
+        (gchar *)"record",
+        wav,
+        NULL
+    };
+    GSubprocess *proc = g_subprocess_newv((const gchar * const *)argv,
+        G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE, &err);
+    if (!proc) {
+        append_history("Marta: ", "The local microphone helper could not start. Check the audio setup (docs/voice.md).");
+        if (err) g_error_free(err);
+        g_free(wav);
+        g_rmdir(tmpdir);
+        g_free(tmpdir);
+        return;
+    }
+    recorder_proc = proc;
+    voice_wav = wav;
+    voice_tmpdir = tmpdir;
+    gtk_button_set_label(GTK_BUTTON(mic_button), "Stop");
+    gtk_widget_add_css_class(mic_button, "recording");
+}
+
+static void stop_recording(void) {
+    if (!recorder_proc) return;
+    GSubprocess *proc = recorder_proc;
+    recorder_proc = NULL;
+    g_subprocess_send_signal(proc, SIGTERM);
+    VoiceJob *job = g_new0(VoiceJob, 1);
+    job->proc = proc;
+    job->wav = voice_wav;
+    job->tmpdir = voice_tmpdir;
+    voice_wav = NULL;
+    voice_tmpdir = NULL;
+    gtk_button_set_label(GTK_BUTTON(mic_button), "Wait...");
+    gtk_widget_remove_css_class(mic_button, "recording");
+    gtk_widget_set_sensitive(mic_button, FALSE);
+    g_thread_unref(g_thread_new("marta-voice", voice_worker, job));
+}
+
+static void toggle_recording(GtkWidget *widget, gpointer data) {
+    (void)widget; (void)data;
+    if (recorder_proc) stop_recording();
+    else start_recording();
+}
+
+static void voice_abort_recording(void) {
+    if (recorder_proc) {
+        g_subprocess_force_exit(recorder_proc);
+        g_object_unref(recorder_proc);
+        recorder_proc = NULL;
+    }
+    if (voice_wav) {
+        g_remove(voice_wav);
+        g_free(voice_wav);
+        voice_wav = NULL;
+    }
+    if (voice_tmpdir) {
+        g_rmdir(voice_tmpdir);
+        g_free(voice_tmpdir);
+        voice_tmpdir = NULL;
+    }
+}
+
+static gboolean on_window_close(GtkWindow *window, gpointer data) {
+    (void)window; (void)data;
+    voice_abort_recording();
+    return FALSE;
+}
+
 static void close_persona(GtkWidget *widget, gpointer data) {
     (void)widget;
     gtk_window_destroy(GTK_WINDOW(data));
@@ -319,6 +523,7 @@ static void activate(GtkApplication *app, gpointer user_data) {
     gtk_window_set_title(GTK_WINDOW(window_widget), "Marta Dworak");
     gtk_window_set_default_size(GTK_WINDOW(window_widget), 1280, 800);
     gtk_window_fullscreen(GTK_WINDOW(window_widget));
+    g_signal_connect(window_widget, "close-request", G_CALLBACK(on_window_close), NULL);
 
     GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
     gtk_widget_add_css_class(root, "root");
@@ -361,6 +566,11 @@ static void activate(GtkApplication *app, gpointer user_data) {
     gtk_widget_add_css_class(entry_widget, "entry");
     g_signal_connect(entry_widget, "activate", G_CALLBACK(send_utterance), NULL);
     gtk_box_append(GTK_BOX(row), entry_widget);
+    mic_button = gtk_button_new_with_label("Mic");
+    gtk_widget_set_tooltip_text(mic_button, "Local push-to-talk microphone");
+    gtk_widget_add_css_class(mic_button, "mic");
+    g_signal_connect(mic_button, "clicked", G_CALLBACK(toggle_recording), NULL);
+    gtk_box_append(GTK_BOX(row), mic_button);
     GtkWidget *persona_button = gtk_button_new_with_label("Persona");
     gtk_widget_add_css_class(persona_button, "persona");
     g_signal_connect(persona_button, "clicked", G_CALLBACK(show_persona), app);
@@ -389,6 +599,10 @@ static void activate(GtkApplication *app, gpointer user_data) {
         ".send:hover { background-color: #c21a2b; }"
         ".send:disabled { background-color: #3d0c12; color: #a98b8f; }"
         ".odra { font-size: 12px; letter-spacing: 1px; color: #9fb6c9; }"
+        ".mic { background-color: #10202a; color: #9fb6c9; border: 1px solid #2b4a5e; border-radius: 10px; padding: 10px 16px; font-weight: 700; }"
+        ".mic:hover { background-color: #163244; }"
+        ".mic.recording { background-color: #931522; color: #ffffff; border-color: #e22838; }"
+        ".mic:disabled { background-color: #0b141a; color: #5f7888; }"
         ".persona { background-color: #120b0c; color: #9fb6c9; border: 1px solid #2b3d4a; border-radius: 10px; padding: 10px 16px; }"
         ".persona:hover { background-color: #182530; }"
         ".persona-dialog { background-color: #050505; }"

@@ -7,6 +7,7 @@ FLOOR=/opt/marta/floor
 IMG=/opt/marta/floor.raw
 REPO_DIR=$(cd "$(dirname "$0")" && pwd)
 GUI_MODE="${MARTA_GUI:-plasma}"
+VOICE_MODE="${MARTA_VOICE:-0}"
 source "$REPO_DIR/scripts/sb-lib.sh"
 sb_require
 
@@ -70,9 +71,18 @@ chroot /mnt/floor /bin/bash -c "
       if apt-cache show \"\$p\" >/dev/null 2>&1; then GUI_PKGS=\"\$GUI_PKGS \$p\"; fi
     done
   fi
+  VOICE_PKGS=''
+  if [ \"$VOICE_MODE\" = '1' ]; then
+    for p in alsa-utils espeak-ng espeak-ng-data; do
+      if apt-cache show \"\$p\" >/dev/null 2>&1; then VOICE_PKGS=\"\$VOICE_PKGS \$p\"; fi
+    done
+  fi
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs \$GPU_PKGS >/dev/null
   if [ -n \"\$GUI_PKGS\" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$GUI_PKGS >/dev/null
+  fi
+  if [ -n \"\$VOICE_PKGS\" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$VOICE_PKGS >/dev/null
   fi
   groupadd -f marta-ipc
   if [ \"$GUI_MODE\" != 'off' ]; then
@@ -133,6 +143,35 @@ fi
 if [ -f "$REPO_DIR/PERSONA.md" ]; then
   install -d -m 755 /mnt/floor/usr/share/marta
   install -m 644 "$REPO_DIR/PERSONA.md" /mnt/floor/usr/share/marta/PERSONA.md
+fi
+if [ -f "$REPO_DIR/scripts/marta-voice" ]; then
+  install -m 755 "$REPO_DIR/scripts/marta-voice" /mnt/floor/usr/local/bin/marta-voice
+fi
+if [ "$VOICE_MODE" = "1" ]; then
+  install -d -m 755 /mnt/floor/etc/marta /mnt/floor/usr/local/share/marta/voice
+  : > /mnt/floor/etc/marta/voice.conf
+  if [ -n "${MARTA_WHISPER_BIN:-}" ] && [ -f "${MARTA_WHISPER_BIN}" ]; then
+    install -m 755 "$MARTA_WHISPER_BIN" /mnt/floor/usr/local/bin/whisper-cli
+    printf 'MARTA_VOICE_STT=/usr/local/bin/whisper-cli\n' >> /mnt/floor/etc/marta/voice.conf
+  fi
+  if [ -n "${MARTA_STT_MODEL:-}" ] && [ -f "${MARTA_STT_MODEL}" ]; then
+    install -m 644 "$MARTA_STT_MODEL" /mnt/floor/usr/local/share/marta/voice/whisper.bin
+    printf 'MARTA_STT_MODEL=/usr/local/share/marta/voice/whisper.bin\n' >> /mnt/floor/etc/marta/voice.conf
+  fi
+  if [ -n "${MARTA_PIPER_BIN:-}" ] && [ -f "${MARTA_PIPER_BIN}" ]; then
+    install -m 755 "$MARTA_PIPER_BIN" /mnt/floor/usr/local/bin/piper
+    printf 'MARTA_VOICE_TTS=/usr/local/bin/piper\n' >> /mnt/floor/etc/marta/voice.conf
+  fi
+  if [ -n "${MARTA_TTS_MODEL:-}" ] && [ -f "${MARTA_TTS_MODEL}" ]; then
+    install -m 644 "$MARTA_TTS_MODEL" /mnt/floor/usr/local/share/marta/voice/voice.onnx
+    printf 'MARTA_TTS_MODEL=/usr/local/share/marta/voice/voice.onnx\n' >> /mnt/floor/etc/marta/voice.conf
+    if [ -f "${MARTA_TTS_MODEL}.json" ]; then
+      install -m 644 "${MARTA_TTS_MODEL}.json" /mnt/floor/usr/local/share/marta/voice/voice.onnx.json
+    elif [ -n "${MARTA_TTS_CONFIG:-}" ] && [ -f "${MARTA_TTS_CONFIG}" ]; then
+      install -m 644 "${MARTA_TTS_CONFIG}" /mnt/floor/usr/local/share/marta/voice/voice.onnx.json
+    fi
+  fi
+  chmod 644 /mnt/floor/etc/marta/voice.conf
 fi
 if [ ! -x "$REPO_DIR/tx/target/release/marta" ] && command -v cargo >/dev/null 2>&1; then
   (cd "$REPO_DIR/tx" && cargo build --release >/dev/null 2>&1) || true

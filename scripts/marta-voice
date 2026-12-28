@@ -1,0 +1,109 @@
+#!/bin/sh
+# Local-only voice helper for the Marta GTK shell and terminal.
+# Commands: record <wav> | transcribe <wav> | speak <text> | available
+set -u
+
+if [ -r /etc/marta/voice.conf ]; then . /etc/marta/voice.conf; fi
+if [ -n "${XDG_CONFIG_HOME:-}" ] && [ -r "${XDG_CONFIG_HOME}/marta/voice.conf" ]; then
+  . "${XDG_CONFIG_HOME}/marta/voice.conf"
+elif [ -n "${HOME:-}" ] && [ -r "${HOME}/.config/marta/voice.conf" ]; then
+  . "${HOME}/.config/marta/voice.conf"
+fi
+
+RECORDER=${MARTA_VOICE_RECORDER:-arecord}
+STT=${MARTA_VOICE_STT:-whisper-cli}
+STT_MODEL=${MARTA_STT_MODEL:-}
+TTS=${MARTA_VOICE_TTS:-piper}
+TTS_MODEL=${MARTA_TTS_MODEL:-}
+TTS_FALLBACK=${MARTA_VOICE_TTS_FALLBACK:-espeak-ng}
+ESPEAK_VOICE=${MARTA_VOICE_ESPEAK_VOICE:-en-gb}
+ESPEAK_SPEED=${MARTA_VOICE_ESPEAK_SPEED:-145}
+
+voice_err() {
+  printf '%s\n' "$*" >&2
+  exit 1
+}
+
+need_cmd() {
+  command -v "$1" >/dev/null 2>&1 || return 1
+  return 0
+}
+
+cmd=${1:-}
+if [ $# -gt 0 ]; then shift; fi
+
+case "$cmd" in
+  record)
+    wav=${1:-}
+    [ -n "$wav" ] || voice_err "voice: missing output wav path"
+    need_cmd "$RECORDER" || voice_err "voice: recorder '$RECORDER' is not installed (install alsa-utils or set MARTA_VOICE_RECORDER)"
+    exec "$RECORDER" -q -f S16_LE -r 16000 -c 1 -t 30 "$wav"
+    ;;
+  transcribe)
+    wav=${1:-}
+    [ -n "$wav" ] || voice_err "voice: missing input wav path"
+    [ -f "$wav" ] || voice_err "voice: recording not found"
+    need_cmd "$STT" || voice_err "voice: local speech recognition '$STT' is not installed (install whisper.cpp/whisper-cli or set MARTA_VOICE_STT)"
+    if [ -z "$STT_MODEL" ] || [ ! -f "$STT_MODEL" ]; then
+      voice_err "voice: local speech model is not configured (set MARTA_STT_MODEL to a local whisper ggml model in /etc/marta/voice.conf)"
+    fi
+    tmpdir=$(mktemp -d "${TMPDIR:-/tmp}/marta-stt.XXXXXX") || voice_err "voice: cannot create temporary directory"
+    trap 'rm -rf "$tmpdir"' EXIT
+    "$STT" -m "$STT_MODEL" -f "$wav" -otxt -of "$tmpdir/utt" >/dev/null 2>&1 \
+      || voice_err "voice: local transcription failed"
+    if [ -f "$tmpdir/utt.txt" ]; then
+      cat "$tmpdir/utt.txt"
+    elif [ -f "$tmpdir/utt" ]; then
+      cat "$tmpdir/utt"
+    else
+      voice_err "voice: local transcription produced no text"
+    fi
+    ;;
+  speak)
+    text=${1:-}
+    [ -n "$text" ] || exit 0
+    if [ -n "$TTS_MODEL" ] && [ -f "$TTS_MODEL" ] && need_cmd "$TTS"; then
+      wav=$(mktemp "${TMPDIR:-/tmp}/marta-tts.XXXXXX.wav") || wav=""
+      if [ -n "$wav" ]; then
+        if printf '%s\n' "$text" | "$TTS" --model "$TTS_MODEL" --output_file "$wav" >/dev/null 2>&1; then
+          if need_cmd aplay; then
+            aplay -q "$wav" >/dev/null 2>&1 || true
+          elif need_cmd paplay; then
+            paplay "$wav" >/dev/null 2>&1 || true
+          fi
+          rm -f "$wav"
+          exit 0
+        fi
+        rm -f "$wav"
+      fi
+    fi
+    if need_cmd "$TTS_FALLBACK"; then
+      "$TTS_FALLBACK" -v "$ESPEAK_VOICE" -s "$ESPEAK_SPEED" -p 45 "$text" >/dev/null 2>&1 \
+        || "$TTS_FALLBACK" "$text" >/dev/null 2>&1 || true
+    fi
+    exit 0
+    ;;
+  available)
+    missing=""
+    need_cmd "$RECORDER" || missing="$missing recorder($RECORDER)"
+    need_cmd "$STT" || missing="$missing stt($STT)"
+    if [ -z "$STT_MODEL" ] || [ ! -f "$STT_MODEL" ]; then
+      missing="$missing stt-model"
+    fi
+    if [ -n "$missing" ]; then
+      echo "voice: not ready:$missing"
+      exit 1
+    fi
+    if [ -n "$TTS_MODEL" ] && [ -f "$TTS_MODEL" ] && need_cmd "$TTS"; then
+      echo "voice: ready (local STT + piper TTS)"
+    elif need_cmd "$TTS_FALLBACK"; then
+      echo "voice: ready (local STT + $TTS_FALLBACK fallback TTS)"
+    else
+      echo "voice: ready (local STT; no TTS engine configured)"
+    fi
+    ;;
+  *)
+    echo "usage: marta-voice record <wav> | transcribe <wav> | speak <text> | available" >&2
+    exit 2
+    ;;
+esac

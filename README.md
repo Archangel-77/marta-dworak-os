@@ -27,6 +27,7 @@ the text recovery path. The model speaks as her — see
 | [PERSONA.md](PERSONA.md) | The Marta Dworak covenant persona; inside the OS read it with `marta persona` or the GUI **Persona** button (installed at `/usr/share/marta/PERSONA.md`) |
 | [docs/gui.md](docs/gui.md) | Graphical interface: Plasma 6 Wayland + SDDM + GTK4 shell, HDR, text fallback |
 | [docs/odra.md](docs/odra.md) | Wrocław's Odra river tribute, inspired by Osoba Odra |
+| [docs/voice.md](docs/voice.md) | Local push-to-talk microphone, whisper.cpp/Piper setup, `MARTA_VOICE=1` build flag |
 | [HARDWARE_TEST.md](HARDWARE_TEST.md) | Physical-machine validation checklist |
 | [LICENSE](LICENSE) | MIT license |
 

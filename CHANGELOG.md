@@ -66,6 +66,11 @@ CLI or image layout, and breaking changes are called out in release notes.
 - Persona access: `marta persona` prints the embedded covenant persona, the
   GTK4 shell has a **Persona** reader dialog, and `build-floor.sh` installs
   `PERSONA.md` at `/usr/share/marta/PERSONA.md` for offline reference.
+- Local microphone in the GTK4 shell: push-to-talk **Mic** button wired to
+  `scripts/marta-voice` (private temp WAV → local whisper.cpp → normal daemon
+  path → optional local Piper/espeak-ng reply), opt-in image packaging via
+  `MARTA_VOICE=1` with local STT/TTS binary/model paths, `/etc/marta/voice.conf`,
+  no cloud/network audio; docs updated.
 - Wrocław/Odra tribute inspired by the Osoba Odra river-personhood movement:
   a flowing river ribbon in the black/red wallpaper, the original line `For
   the Odra — because a river is a person too.` in SDDM, the GTK4 shell, and

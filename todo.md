@@ -458,3 +458,50 @@ Completed: 5.1 (A/B versioned slot stash, health confirm, overdue automatic/manu
 ### Fifth pass status (2026-12-28)
 
 Secure Boot signing and TPM support added. Secure Boot: custom-key signed UKI, shim+MOK MOK-signed UKI second stage, both layout; scripts/sb-keys.sh, scripts/sb-lib.sh; QEMU OVMF Secure Boot (q35 + SMM) verified installer ISO and floor boot for both custom-key and shim/MOK paths. TPM: marta tpm status|encrypt|unlock creates LUKS2 /var/lib/marta.luks encrypted state mounted at /var/lib/marta, TPM2 PCR7 enrollment with retained recovery passphrase, crypttab/fstab boot unlock; QEMU swtpm verified encryption, reboot auto-unlock, and persisted file read-back with marta-doctor 21 pass/0 fail. Default images remain unsigned (MARTA_SB_MODE=off) for easiest BIOS/unsigned testing; signed builds selectable via MARTA_SB_MODE. Remaining open: physical hardware/GPU validation (1.1, 3.2) and ARM64/RISC-V validation (6.4).
+
+### Voice-in-GUI pass (2026-12-28)
+
+Goal: let the user press a microphone button in the GTK4 shell, speak locally,
+transcribe on-box, send the text through the normal Marta daemon, and optionally
+hear the reply through a local TTS voice. Text stays canonical and nothing is
+sent off-box.
+
+- [x] **V1 [P1] Local voice helper + config.**
+      Add `scripts/marta-voice` (record/transcribe/speak/available) using
+      `arecord`/`aplay`, local `whisper-cli` + ggml model, and local `piper` +
+      voice model (or `espeak-ng` fallback). Support `/etc/marta/voice.conf`
+      and per-user config/env overrides; private temp files; no network.
+- [x] **V2 [P1] GTK4 push-to-talk microphone button.**
+      Add a Mic button that starts `marta-voice record`, stops with SIGTERM on
+      second click, transcribes asynchronously, sends the transcript through
+      the existing daemon/chat path, and speaks the reply when voice input was
+      used. Show clear local error messages; clean temp files; no UI blocking.
+- [x] **V3 [P1] Opt-in image packaging (`MARTA_VOICE=1`).**
+      Install `alsa-utils` and `espeak-ng` in the floor when enabled, always
+      ship `/usr/local/bin/marta-voice`, copy optional local STT/TTS binaries
+      and models from build env paths into `/usr/local/share/marta/voice`,
+      write `/etc/marta/voice.conf`, and add the `marta` user to audio groups.
+- [x] **V4 [P1] Verification and docs.**
+      Compile-check the GTK shell, syntax-check the helper, test helper
+      record/transcribe/speak with mock local commands, document GUI mic usage,
+      privacy, model setup, and the `MARTA_VOICE=1` build flag; update
+      CHANGELOG and todo status. Do not rebuild images until requested.
+
+#### Definition of done for this pass
+
+- [x] Mic button works in the default GUI build once local STT/TTS models and
+      `MARTA_VOICE=1` packages are present.
+- [x] Text-only and no-voice builds still work; mic errors are non-fatal and
+      local-only.
+- [x] `cargo test`, clippy, GUI compile, and helper mock tests pass.
+- [x] Images left un-rebuilt pending the user's final build go-ahead.
+
+#### Voice pass verification (2026-12-28)
+
+- `scripts/marta-voice` tested with mock local `arecord`, `whisper-cli`,
+  `piper`, `aplay`, and `espeak-ng`: `available`, `record`, `transcribe`,
+  Piper speak, espeak fallback, and missing-model error all behaved as expected.
+- GTK4 shell compiles with `-Wall -Wextra`; `build-floor.sh` syntax passes;
+  Rust `cargo fmt --check`, clippy, and all tests pass.
+- Images intentionally not rebuilt; final build needs `MARTA_VOICE=1` plus
+  local STT/TTS paths for microphone input.

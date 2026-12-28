@@ -37,7 +37,11 @@ top. The language core and text recovery remain intact.
   changes still go through the transaction/journal layer (I1/I3). The
   **Persona** button beside Send opens a scrollable reader for
   `/usr/share/marta/PERSONA.md`; the same text is available from `marta
-  persona` and is installed into the image by `build-floor.sh`.
+  persona` and is installed into the image by `build-floor.sh`. The adjacent
+  **Mic** button is local push-to-talk: it records via `marta-voice`/`arecord`,
+  transcribes with local whisper.cpp, sends the transcript through the same
+  daemon path, and optionally speaks the reply; see [voice.md](voice.md).
+  Microphone packages/models are opt-in via `MARTA_VOICE=1` at image build.
 - **IPC permissions:** the `marta-ipc` group owns the daemon socket (mode
   `0660`); `marta` is a member. The daemon runs as root with
   `Group=marta-ipc`. If the daemon is offline, the GUI queues locally in
