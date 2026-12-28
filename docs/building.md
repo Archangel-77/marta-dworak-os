@@ -25,8 +25,9 @@ systemd-resolved, Wi-Fi firmware/tools) is enabled by default; use
 `MARTA_NETWORK=off` to omit it; see [network.md](network.md).
 Graphical builds also install Thunderbird, official Google Chrome (downloaded
 from Google or supplied via `MARTA_CHROME_DEB`, optional
-`MARTA_CHROME_SHA256`), and Haruna/yt-dlp/ffmpeg/mpv; use `MARTA_APPS=off` to
-skip them; see [apps.md](apps.md).
+`MARTA_CHROME_SHA256`), Haruna/yt-dlp/ffmpeg/mpv, and the full LibreOffice
+suite with KDE integration, Polish language support, dictionaries, and fonts;
+use `MARTA_APPS=off` to skip them; see [apps.md](apps.md).
 
 ## Normal build
 

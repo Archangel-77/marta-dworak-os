@@ -113,7 +113,10 @@ chroot /mnt/floor /bin/bash -c "
   fi
   APP_PKGS=''
   if [ \"$APPS_MODE\" != 'off' ] && [ \"$GUI_MODE\" != 'off' ]; then
-    for p in thunderbird hunspell-en-us hunspell-pl haruna yt-dlp ffmpeg mpv; do
+    for p in thunderbird hunspell-en-us hunspell-pl haruna yt-dlp ffmpeg mpv \
+             libreoffice libreoffice-kf6 libreoffice-style-breeze libreoffice-l10n-pl \
+             hyphen-pl fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
+             fonts-noto-core fonts-dejavu; do
       if apt-cache show \"\$p\" >/dev/null 2>&1; then APP_PKGS=\"\$APP_PKGS \$p\"; fi
     done
   fi

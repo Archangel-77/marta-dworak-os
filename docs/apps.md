@@ -1,9 +1,10 @@
 # Desktop apps
 
-The default graphical build adds three everyday apps on top of Plasma:
-Thunderbird, official Google Chrome, and Haruna (with yt-dlp/mpv/ffmpeg) for
-YouTube, Twitch, and local media. They are installed only when the graphical
-layer is built (`MARTA_GUI` not `off`); use `MARTA_APPS=off` to omit them.
+The default graphical build adds everyday apps on top of Plasma:
+Thunderbird, official Google Chrome, Haruna (with yt-dlp/mpv/ffmpeg) for
+YouTube, Twitch, and local media, and the full LibreOffice office suite. They
+are installed only when the graphical layer is built (`MARTA_GUI` not `off`);
+use `MARTA_APPS=off` to omit them.
 
 ## Launching apps
 
@@ -66,11 +67,33 @@ app. Apps run normally as the `marta` user next to the Plasma desktop.
 - Twitch/YouTube chats and account sign-in are not part of the player; use
   Chrome for browser sessions.
 
+## Office — LibreOffice
+
+- Package: the full Debian `libreoffice` metapackage (Writer, Calc, Impress,
+  Draw, Base, Math, report builder, UNO Python bindings) plus:
+  - `libreoffice-kf6` and `libreoffice-style-breeze` for Plasma/KDE file
+    dialogs and theme integration;
+  - `libreoffice-l10n-pl`, `hyphen-pl`, `hunspell-pl` for Polish UI and
+    spelling/hyphenation;
+  - `fonts-liberation`, `fonts-crosextra-carlito`, `fonts-crosextra-caladea`,
+    `fonts-noto-core`, `fonts-dejavu` for document fidelity.
+- Launch: application launcher → **LibreOffice Writer / Calc / Impress /
+  Draw / Base / Math**, or `libreoffice --writer` etc. in a terminal.
+- Opens and saves ODF and Microsoft Office formats (DOCX/XLSX/PPTX etc.)
+  offline; it is the default office suite. The `marta` user's documents and
+  LibreOffice profile live under `/home/marta` and are not baked into the
+  image.
+- `libreoffice-java-common`/a JRE is not installed by this pass; optional
+  database wizards that require Java can be added later if needed.
+- OnlyOffice and WPS Office are intentionally not bundled (external repo /
+  proprietary-ads tradeoffs); Google Docs remains available through Chrome
+  when online.
+
 ## Build controls
 
 | Variable | Effect |
 | --- | --- |
-| `MARTA_APPS=off` | Skip Thunderbird, Chrome, Haruna, yt-dlp, ffmpeg, mpv |
+| `MARTA_APPS=off` | Skip Thunderbird, Chrome, Haruna/yt-dlp/ffmpeg/mpv, and LibreOffice |
 | `MARTA_GUI=off` | Apps are skipped because there is no desktop session |
 | `MARTA_CHROME_DEB=/path/to.deb` | Use a pre-downloaded official Chrome package (offline builds) |
 | `MARTA_CHROME_SHA256=<hex>` | Verify the staged Chrome `.deb` before installing |

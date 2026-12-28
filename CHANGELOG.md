@@ -66,6 +66,10 @@ CLI or image layout, and breaking changes are called out in release notes.
 - Persona access: `marta persona` prints the embedded covenant persona, the
   GTK4 shell has a **Persona** reader dialog, and `build-floor.sh` installs
   `PERSONA.md` at `/usr/share/marta/PERSONA.md` for offline reference.
+- Full LibreOffice office suite in graphical builds: Writer, Calc, Impress,
+  Draw, Base, Math, KDE/Plasma integration (`libreoffice-kf6`,
+  `libreoffice-style-breeze`), Polish localization/dictionaries/hyphenation,
+  and document fonts.
 - Desktop apps in graphical builds: Thunderbird email client with hunspell
   dictionaries, official Google Chrome stable downloaded from Google (or
   supplied offline via `MARTA_CHROME_DEB` with optional SHA-256 verification),

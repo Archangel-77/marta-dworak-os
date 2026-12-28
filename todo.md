@@ -605,3 +605,35 @@ support, and a Plasma-friendly video player for YouTube/Twitch URLs.
 - Source wiring complete in `build-floor.sh`; official Chrome `.deb` URL
   checked reachable (HTTP 200, ~145 MiB). Shell syntax, GTK compile, clippy,
   and Rust tests pass. Images intentionally not rebuilt, so A5 remains open.
+
+### Office suite pass (2026-12-28)
+
+Goal: add a complete offline office suite with Plasma integration, Polish
+language support, and document fonts.
+
+- [x] **L1 [P1] Full LibreOffice suite.**
+      Install the full Debian `libreoffice` metapackage (Writer, Calc,
+      Impress, Draw, Base, Math, report builder, Python UNO) in graphical
+      builds.
+- [x] **L2 [P1] KDE/Plasma integration.**
+      Add `libreoffice-kf6` and `libreoffice-style-breeze` for native file
+      dialogs and theme integration.
+- [x] **L3 [P1] Polish/English language and fonts.**
+      Add `libreoffice-l10n-pl`, `hyphen-pl`, `hunspell-pl`, and Liberation,
+      Carlito, Caladea, Noto, and DejaVu fonts.
+- [x] **L4 [P1] Docs and controls.**
+      Update `docs/apps.md` (suite components, launch, formats, optional Java
+      caveat, alternatives not bundled), building docs, README, CHANGELOG,
+      and `MARTA_APPS=off` behavior.
+- [ ] **L5 [P1] Post-rebuild verification.**
+      After final image rebuild open Writer/Calc/Impress under Plasma, verify
+      KDE file dialogs/theme, Polish UI/dictionaries, and DOCX/XLSX/PPTX
+      round-trip; then mark done.
+
+#### Office suite verification (2026-12-28)
+
+- Source wiring complete in `build-floor.sh`; Debian package candidates
+  checked (`libreoffice`, `libreoffice-kf6`, `libreoffice-l10n-pl`,
+  `libreoffice-style-breeze`, dictionaries/fonts available). Shell syntax,
+  GTK compile, clippy, and Rust tests pass. Images intentionally not rebuilt,
+  so L5 remains open.
