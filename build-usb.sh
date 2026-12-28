@@ -43,6 +43,11 @@ start=4096, size=$(( ESP_MB * 2048 )), type=C12A7328-F81F-11D2-BA4B-00A0C93EC93B
 EOF
 LOOP=$(losetup -f --show -P "$OUT")
 ESP_DEV="${LOOP}p2"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ -b "$ESP_DEV" ] && break
+  sleep 0.5
+done
+[ -b "$ESP_DEV" ] || { echo "partition device $ESP_DEV did not appear"; exit 1; }
 mkfs.vfat -F 32 -n MARTAUSB "$ESP_DEV" >/dev/null
 mkdir -p "$MNT"
 mount "$ESP_DEV" "$MNT"

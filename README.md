@@ -51,6 +51,12 @@ bash build-iso.sh
 Writes `/opt/marta/marta.iso`. The installer writes the bootable GPT floor
 image (GRUB for BIOS and UEFI) to the target disk.
 
+GPU layer: the floor includes Mesa Vulkan (`mesa-vulkan-drivers`, `libvulkan1`,
+`vulkan-tools`) and GPU firmware for Intel/AMD (and NVIDIA GSP when available),
+plus ollama's Vulkan runner, so Intel/AMD GPUs can accelerate the model via
+Vulkan. Build with `MARTA_GPU_LAYER=off` to omit it, or `MARTA_CUDA=cuda_v12`
+to bundle the NVIDIA CUDA runner (driver still required on the target).
+
 ## Build a USB stick image
 
 ```bash

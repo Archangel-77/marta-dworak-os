@@ -44,7 +44,12 @@ Check:
 systemctl is-active marta-daemon.service ollama.service marta-watchdog.timer getty@tty1.service serial-getty@ttyS0.service
 marta mode
 marta model list
+vulkaninfo --summary 2>/dev/null || true
 ```
+
+For Intel/AMD GPU acceleration via Vulkan, `marta-doctor` and `vulkaninfo`
+should list a Vulkan device. For NVIDIA, install the matching NVIDIA driver
+(or use the optional `MARTA_CUDA=cuda_v12` build) and run `marta model full`.
 
 All five services should report `active`.
 

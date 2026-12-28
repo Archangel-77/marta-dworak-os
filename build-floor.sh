@@ -50,8 +50,16 @@ mount -t proc proc /mnt/floor/proc
 mount -t sysfs sys /mnt/floor/sys
 cp /etc/resolv.conf /mnt/floor/etc/resolv.conf
 chroot /mnt/floor /bin/bash -c "
+  sed -i 's/ main\$/ main contrib non-free-firmware/' /etc/apt/sources.list 2>/dev/null || true
   DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod >/dev/null
+  GPU_PKGS=''
+  if [ \"\${MARTA_GPU_LAYER:-vulkan}\" != 'off' ]; then
+    GPU_PKGS='mesa-vulkan-drivers libvulkan1 vulkan-tools'
+    for p in firmware-amd-graphics firmware-intel-graphics firmware-nvidia-gsp firmware-misc-nonfree; do
+      if apt-cache show \"\$p\" >/dev/null 2>&1; then GPU_PKGS=\"\$GPU_PKGS \$p\"; fi
+    done
+  fi
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod \$GPU_PKGS >/dev/null
   ln -sf /lib/systemd/systemd /sbin/init
   printf 'virtio\nvirtio_blk\nvirtio_pci\next2\nahci\nnvme\nsd_mod\nusb_storage\ne1000\nigc\n' > /etc/initramfs-tools/modules
   update-initramfs -c -k $KVER
@@ -73,8 +81,19 @@ if [ -x "$REPO_DIR/tx/target/release/marta" ]; then
     install -m755 /usr/local/bin/ollama /mnt/floor/usr/local/bin/ollama
     if [ -d /usr/local/lib/ollama ]; then
       mkdir -p /mnt/floor/usr/local/lib/ollama
+      CUDA_DIR=""
+      case "${MARTA_CUDA:-0}" in
+        1|cuda_v12) CUDA_DIR="cuda_v12" ;;
+        cuda_v13) CUDA_DIR="cuda_v13" ;;
+      esac
       for f in /usr/local/lib/ollama/*; do
-        case "$(basename "$f")" in cuda_v12|cuda_v13) continue ;; esac
+        name=$(basename "$f")
+        case "$name" in
+          cuda_v12|cuda_v13)
+            if [ "$name" = "$CUDA_DIR" ]; then cp -a "$f" /mnt/floor/usr/local/lib/ollama/; fi
+            continue
+            ;;
+        esac
         cp -a "$f" /mnt/floor/usr/local/lib/ollama/
       done
     fi

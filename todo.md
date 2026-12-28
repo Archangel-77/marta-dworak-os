@@ -234,6 +234,12 @@ end-to-end OS compliance. Each task keeps `cargo test` and the harness green.
       Bind/Assert persistence + replay, CLI contract tests, and `check-os.sh`
       automated in-OS check (12/12 PASS, BIOS + UEFI) all pass.
 - [x] **Tests:** 29 unit + 3 CLI + 2 model-flow tests pass; harness 16/16.
+- [x] **GPU layer (2026-12-28):** floor now includes Mesa Vulkan
+      (`mesa-vulkan-drivers`, `libvulkan1`, `vulkan-tools`) + GPU firmware
+      (amdgpu/i915/xe/nvidia) and ollama's Vulkan runner; Intel/AMD (and NVIDIA
+      via NVK) Vulkan acceleration available. Optional `MARTA_CUDA=cuda_v12`
+      bundles NVIDIA CUDA runner; driver still required. `MARTA_GPU_LAYER=off`
+      disables the layer. `marta-doctor` reports Vulkan ICDs/GPU runners.
 - [x] **License / hardware validation / model fallback (2026-12-28):**
       MIT `LICENSE` added; `marta-doctor` validation binary + `HARDWARE_TEST.md`
       checklist added; full-model requests now fall back to bundled reduced

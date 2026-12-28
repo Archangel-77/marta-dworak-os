@@ -143,6 +143,33 @@ fn main() -> ExitCode {
         || Path::new("/dev/kfd").exists()
         || Path::new("/dev/dri/renderD128").exists();
     println!("INFO  accelerator detected: {}", if accel { "yes" } else { "no (reduced model tier)" });
+    if Path::new("/usr/local/lib/ollama/vulkan/libggml-vulkan.so").exists() {
+        r.pass("gpu-runner", "ollama Vulkan backend present");
+    } else {
+        r.warn("gpu-runner", "ollama Vulkan backend missing");
+    }
+    let cuda_dir = Path::new("/usr/local/lib/ollama/cuda_v12").exists()
+        || Path::new("/usr/local/lib/ollama/cuda_v13").exists();
+    if cuda_dir {
+        r.pass("gpu-runner", "ollama CUDA backend present");
+    } else {
+        println!("INFO  gpu-runner: CUDA backend not bundled (optional MARTA_CUDA=cuda_v12 build)");
+    }
+    let mut icds = Vec::new();
+    if let Ok(rd) = fs::read_dir("/usr/share/vulkan/icd.d") {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.ends_with(".json") {
+                icds.push(name);
+            }
+        }
+    }
+    icds.sort();
+    if icds.is_empty() {
+        r.warn("vulkan", "no Vulkan ICD found (CPU-only)");
+    } else {
+        r.pass("vulkan", &format!("ICD: {}", icds.join(", ")));
+    }
     let mut disks = Vec::new();
     if let Ok(rd) = fs::read_dir("/sys/block") {
         for e in rd.flatten() {
