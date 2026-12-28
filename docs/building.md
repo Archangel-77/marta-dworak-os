@@ -14,8 +14,9 @@ sudo apt-get install -y debootstrap qemu-system-x86 qemu-utils ovmf \
 
 Rust is expected at `/root/.cargo/bin`; `build-floor.sh` runs `cargo build
 --release` if the release binaries are missing. The default graphical layer
-needs `gcc` and `libgtk-4-dev` (`pkg-config gtk4`) on the build host. Use
-`MARTA_GUI=off` for a text-only floor; see [gui.md](gui.md).
+needs `gcc` and `libgtk-4-dev` (`pkg-config gtk4`) on the build host, and
+installs KDE Plasma 6, KWin Wayland, SDDM, and the GTK4 shell into the floor
+automatically. Use `MARTA_GUI=off` for a text-only floor; see [gui.md](gui.md).
 
 ## Normal build
 

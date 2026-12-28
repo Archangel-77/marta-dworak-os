@@ -120,7 +120,7 @@ fn main() -> ExitCode {
                 Err(e) => r.warn("service", &format!("cannot query {svc}: {e}")),
             }
         }
-        let ui_active = ["marta-gui.service", "marta-console.service"]
+        let ui_active = ["sddm.service", "marta-gui.service", "marta-console.service"]
             .iter()
             .any(|svc| {
                 Command::new("systemctl")
@@ -130,11 +130,14 @@ fn main() -> ExitCode {
                     .unwrap_or(false)
             });
         if ui_active {
-            r.pass("service", "tty1 UI active (marta-gui or marta-console)");
+            r.pass(
+                "service",
+                "display/UI active (sddm, or tty fallback marta-gui/marta-console)",
+            );
         } else {
             r.fail(
                 "service",
-                "neither marta-gui.service nor marta-console.service is active",
+                "none of sddm.service, marta-gui.service or marta-console.service is active",
             );
         }
     } else {

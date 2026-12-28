@@ -15,6 +15,7 @@ use marta_dworak_tx::{Outcome, TxLayer};
 use std::env;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -390,6 +391,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    let _ = fs::set_permissions(&sock, fs::Permissions::from_mode(0o660));
     let _ = listener.set_nonblocking(true);
     println!("marta-daemon listening on {}", sock.display());
     let mut last_replay = Instant::now() - Duration::from_secs(10);

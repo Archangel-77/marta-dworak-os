@@ -6,6 +6,7 @@ set -euo pipefail
 FLOOR=/opt/marta/floor
 IMG=/opt/marta/floor.raw
 REPO_DIR=$(cd "$(dirname "$0")" && pwd)
+GUI_MODE="${MARTA_GUI:-plasma}"
 source "$REPO_DIR/scripts/sb-lib.sh"
 sb_require
 
@@ -64,14 +65,24 @@ chroot /mnt/floor /bin/bash -c "
     done
   fi
   GUI_PKGS=''
-  if [ \"\${MARTA_GUI:-kwin}\" != 'off' ]; then
-    for p in kwin-wayland libgtk-4-1 libgl1-mesa-dri libegl1 libgles2 dbus kscreen; do
+  if [ \"$GUI_MODE\" != 'off' ]; then
+    for p in plasma-workspace plasma-desktop kwin-wayland sddm sddm-theme-maui kscreen systemsettings libpam-systemd libgtk-4-1 libgl1-mesa-dri libegl1 libgles2 dbus; do
       if apt-cache show \"\$p\" >/dev/null 2>&1; then GUI_PKGS=\"\$GUI_PKGS \$p\"; fi
     done
   fi
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs \$GPU_PKGS >/dev/null
   if [ -n \"\$GUI_PKGS\" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$GUI_PKGS >/dev/null
+  fi
+  groupadd -f marta-ipc
+  if [ \"$GUI_MODE\" != 'off' ]; then
+    if ! id marta >/dev/null 2>&1; then
+      useradd --create-home --shell /bin/bash --user-group marta
+    fi
+    passwd -d marta >/dev/null 2>&1 || true
+    for g in marta-ipc video render input audio; do
+      if getent group \"\$g\" >/dev/null 2>&1; then usermod -aG \"\$g\" marta; fi
+    done
   fi
   ln -sf /lib/systemd/systemd /sbin/init
   printf 'virtio\nvirtio_blk\nvirtio_pci\next2\nahci\nnvme\nsd_mod\nusb_storage\ne1000\nigc\ntpm_tis\ntpm_crb\ndm_crypt\n' > /etc/initramfs-tools/modules
@@ -81,9 +92,9 @@ chroot /mnt/floor /bin/bash -c "
   sed -i 's/^root:\*:/root::/' /etc/shadow
 "
 rm -rf /mnt/floor/var/lib/apt/lists/* /mnt/floor/var/cache/apt/* /mnt/floor/etc/resolv.conf
-# Recovery shell (I2): the stock Debian getty@tty1 and serial-getty@ttyS0 logins
-# are passwordless because root's password is empty. Do not add extra gettys on
-# those ttys; they would fight the stock ones for the console.
+# Recovery shell (I2): serial ttyS0 stays a stock passwordless root login.
+# The default GUI build replaces the tty1 console with SDDM/Plasma; the
+# text-only build or GUI fallback uses marta-console.service on tty1.
 
 cat > /mnt/floor/etc/issue <<'EOF'
 Marta Dworak OS
@@ -99,13 +110,17 @@ EOF
 
 # 4b. Ship the marta CLI and daemon into the floor, run the daemon at boot.
 GUI_ENABLED=0
-if [ "${MARTA_GUI:-kwin}" != "off" ] && [ -f "$REPO_DIR/gui/marta-gui.c" ]; then
+if [ "$GUI_MODE" != "off" ] && [ -f "$REPO_DIR/gui/marta-gui.c" ]; then
   if command -v gcc >/dev/null 2>&1 && command -v pkg-config >/dev/null 2>&1 && pkg-config --exists gtk4; then
     if gcc -O2 -Wall $(pkg-config --cflags gtk4) "$REPO_DIR/gui/marta-gui.c" \
         -o /tmp/marta-gui $(pkg-config --libs gtk4); then
       install -m755 /tmp/marta-gui /mnt/floor/usr/local/bin/marta-gui
       rm -f /tmp/marta-gui
-      GUI_ENABLED=1
+      if [ -x /mnt/floor/usr/bin/startplasma-wayland ] && [ -x /mnt/floor/usr/bin/sddm ]; then
+        GUI_ENABLED=1
+      else
+        echo "WARN: Plasma/SDDM packages missing in floor; falling back to text console" >&2
+      fi
     else
       echo "WARN: GUI compile failed; falling back to text console" >&2
     fi
@@ -267,6 +282,7 @@ Before=marta-watchdog.service
 Environment=HOME=/root
 Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 Environment=OLLAMA_HOST=127.0.0.1:11434
+Group=marta-ipc
 ExecStart=/usr/local/bin/marta-daemon
 Restart=always
 RestartSec=2
@@ -320,40 +336,11 @@ WantedBy=multi-user.target
 EOF
   if [ "$GUI_ENABLED" = "1" ]; then
     install -m755 "$REPO_DIR/scripts/marta-gui-session" /mnt/floor/usr/local/bin/marta-gui-session
-    cat > /mnt/floor/etc/systemd/system/marta-gui.service <<'EOF'
-[Unit]
-Description=Marta Dworak graphical session (KWin Wayland + GTK4)
-After=marta-daemon.service ollama.service systemd-user-sessions.service
-Conflicts=getty@tty1.service marta-console.service
-
-[Service]
-Type=simple
-Environment=HOME=/root
-Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-Environment=OLLAMA_HOST=127.0.0.1:11434
-Environment=XDG_RUNTIME_DIR=/run/user/0
-Environment=XDG_SESSION_TYPE=wayland
-Environment=WAYLAND_DISPLAY=wayland-0
-Environment=XDG_SEAT=seat0
-Environment=XDG_VTNR=1
-Environment=QT_QPA_PLATFORM=wayland
-Environment=GDK_BACKEND=wayland
-Environment=MARTA_GUI=kwin
-ExecStart=/usr/local/bin/marta-gui-session
-StandardInput=tty
-StandardOutput=tty
-StandardError=tty
-TTYPath=/dev/tty1
-TTYReset=yes
-TTYVHangup=yes
-TTYVTDisallocate=yes
-Restart=no
-
-[Install]
-WantedBy=multi-user.target
-EOF
-    ln -sf /etc/systemd/system/marta-gui.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-gui.service
+    bash "$REPO_DIR/scripts/setup-marta-plasma.sh" /mnt/floor "$REPO_DIR"
   else
+    rm -f /mnt/floor/etc/systemd/system/marta-gui.service \
+      /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-gui.service \
+      /mnt/floor/etc/systemd/system/display-manager.service
     ln -sf /etc/systemd/system/marta-console.service /mnt/floor/etc/systemd/system/multi-user.target.wants/marta-console.service
   fi
   find /mnt/floor/etc/systemd/system -name 'getty@tty1.service' -delete 2>/dev/null || true
@@ -399,8 +386,14 @@ sync
 # 5. Boot it from the disk (real GRUB chain, no -kernel) in QEMU and verify
 # the serial login prompt non-interactively; never leave QEMU waiting on input.
 KVM=""
-if [ -w /dev/kvm ]; then KVM="-enable-kvm -cpu host"; fi
-timeout 45 qemu-system-x86_64 $KVM \
+BOOT_TIMEOUT=45
+if [ -w /dev/kvm ]; then
+  KVM="-enable-kvm -cpu host"
+else
+  BOOT_TIMEOUT=240
+fi
+if [ "${MARTA_QEMU_TCG:-0}" = "1" ]; then BOOT_TIMEOUT=240; fi
+timeout "$BOOT_TIMEOUT" qemu-system-x86_64 $KVM \
   -drive file="$IMG",if=virtio,format=raw \
   -boot c -nographic -no-reboot -m 2G -smp 4 > /tmp/marta-floor-boot.log 2>&1 || true
 if grep -aq "Genesis login:" /tmp/marta-floor-boot.log; then

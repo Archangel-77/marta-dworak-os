@@ -55,11 +55,14 @@ CLI or image layout, and breaking changes are called out in release notes.
   status|encrypt|unlock`, crypttab/fstab boot unlock with recovery keyslot,
   doctor checks, TPM kernel/initramfs modules; verified with QEMU swtpm
   encryption + reboot auto-unlock persistence.
-- Default minimal full-screen graphical interface: KWin Wayland (HDR-capable
-  compositor) + GTK4 black/red chat app (`gui/marta-gui.c`), systemd
-  `marta-gui.service`, tty1 session wrapper with passwordless fallback, and
-  `MARTA_GUI=off` text-only build switch; GUI talks to the daemon over the
-  existing Unix socket.
+- Default graphical interface: standard KDE Plasma 6 Wayland (KWin, HDR) with
+  SDDM autologin for a dedicated `marta` user, black/red Plasma color scheme
+  and wallpaper, a branded SDDM theme, and a full-screen GTK4 chat shell
+  (`gui/marta-gui.c`) autostarted on top. The shell talks to `marta-daemon`
+  over the group-protected Unix socket with a user-local queue fallback;
+  Plasma/System Settings remain underneath for customization, ttyS0 remains
+  the passwordless recovery path, and `MARTA_GUI=off` builds the text-only
+  console.
 
 ## [0.1.0] - 2026-12-28
 

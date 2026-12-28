@@ -1,0 +1,11 @@
+[SddmGreeterTheme]
+Name=Marta Dworak
+Description=Black and red Marta Dworak login theme
+Author=Marta Dworak OS
+Type=sddm-theme
+Version=1.0
+MainScript=Main.qml
+ConfigFile=theme.conf
+Theme-Id=marta
+Theme-API=2.0
+QtVersion=6

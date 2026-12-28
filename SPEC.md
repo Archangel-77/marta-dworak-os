@@ -1,4 +1,4 @@
-# Marta Dworak — a language-only operating system
+# Marta Dworak — a language-first operating system
 
 **Status:** built. Floor boots, transaction layer runs, CLI ships, ISO wraps.
 **Base:** Debian GNU/Linux. **Model:** local weights only (qwen2.5:7b). **Target:** x86-64, ARM64, RISC-V.
@@ -15,10 +15,12 @@ conventional OS answers it through a surface it inherited rather than chose: the
 file browser, the window, the menu. Those surfaces are not neutral. They force every intent
 through a shape designed for a human hand and a human eye.
 
-Marta Dworak removes the surface. The only interface is language. You say what you want; the system
-resolves it against a model of the machine and acts. There is no `ls`, no `cd`, no desktop, no
-settings panel, no notification tray. There is a kernel, a deterministic floor, a model, and a
-transaction layer.
+Marta Dworak removes the command surface. The core interface is language. You say what you want;
+the system resolves it against a model of the machine and acts. There is no shell language to
+learn. The shipped personal build presents this through a minimal full-screen GTK4 shell on KDE
+Plasma Wayland (SDDM autologin), with Plasma/System Settings underneath for customization and the
+serial/ttyS0 text console for recovery; the graphical client is only a thin front-end over the
+daemon socket. There is a kernel, a deterministic floor, a model, and a transaction layer.
 
 This is not "Linux with a chatbot bolted on." The difference is structural: in Marta Dworak the
 language surface is *load-bearing*. Remove it and there is no OS left, only a kernel.

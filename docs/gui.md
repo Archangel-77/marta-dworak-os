@@ -1,37 +1,70 @@
 # Graphical interface
 
-Marta Dworak now boots by default into a minimal full-screen graphical chat
-while keeping the language core and text recovery intact.
+Marta Dworak boots by default into a standard KDE Plasma 6 Wayland session,
+with SDDM autologin and the full-screen black/red Marta GTK4 shell started on
+top. The language core and text recovery remain intact.
 
-## Stack
+## Boot path
 
-- **Compositor:** KWin Wayland (KDE Plasma 6), chosen for mature HDR /
-  color-management support. No login manager and no panel/desktop shell are
-  started; KWin runs a single full-screen client session on tty1.
-- **Client:** `gui/marta-gui.c`, a small GTK4 application with a black/red
-  theme, the dedication, and a chat-style history/input layout. It sends
-  utterances to `marta-daemon` over the Unix socket (`/run/marta.sock` or
-  `<MARTA_ROOT>/marta.sock`), so every change still goes through the
-  transaction/journal layer (I1/I3). If the daemon is offline it queues the
-  utterance.
-- **Session wrapper:** `/usr/local/bin/marta-gui-session` starts
-  `kwin_wayland --no-lockscreen --exit-with-session /usr/local/bin/marta-gui`;
-  exiting the GUI drops to passwordless tty1 login (I2). Serial ttyS0 remains
-  a stock recovery getty.
+1. **SDDM** is the system display manager (`display-manager.service`). Its
+   X11 greeter is used for reliability; it autologins the dedicated `marta`
+   user (`UID 1000`) into the `plasma.desktop` Wayland session. `Relogin=false`,
+   so logging out returns to the styled SDDM greeter instead of looping.
+2. **Plasma 6 Wayland** (`plasma-workspace` + `plasma-desktop`, compositor
+   KWin Wayland) starts as a normal logind/PAM user session. Plasma provides
+   HDR-capable KWin, KScreen, System Settings, panels, shortcuts, and all the
+   standard customization tools.
+3. **Marta shell autostart** (`~marta/.config/autostart/marta-gui.desktop` →
+   `/usr/local/bin/marta-gui-session`) applies the Marta color scheme and
+   wallpaper, then launches `gui/marta-gui.c` full-screen. If the GTK app exits
+   or crashes, Plasma remains usable; if Plasma exits, SDDM returns.
+4. **Recovery:** ttyS0 still runs the stock serial getty and passwordless root
+   login. Text-only builds use `marta-console.service` on tty1.
+
+## Components
+
+- **SDDM theme:** `/usr/share/sddm/themes/marta/` — black/red background and
+  dedication, built on the tested Debian Maui theme assets. Configured in
+  `/etc/sddm.conf.d/10-marta.conf`.
+- **Plasma identity:** `/usr/share/color-schemes/MartaRed.colors`,
+  `/usr/share/marta/marta-wallpaper.png`, and `~marta/.config/kdeglobals`.
+  KWallet prompts and screen locking are disabled for the kiosk experience.
+- **GTK4 client:** `gui/marta-gui.c` has the dedication and a chat history/input
+  layout. It sends utterances to `marta-daemon` over `/run/marta.sock`, so all
+  changes still go through the transaction/journal layer (I1/I3).
+- **IPC permissions:** the `marta-ipc` group owns the daemon socket (mode
+  `0660`); `marta` is a member. The daemon runs as root with
+  `Group=marta-ipc`. If the daemon is offline, the GUI queues locally in
+  `~/.local/state/marta/queue.jsonl` (0600) and flushes it when the daemon
+  returns.
+
+## Customizing
+
+- Open **System Settings** from Plasma (Meta key opens the overview/launcher)
+  or run `systemsettings` from a terminal.
+- Change global colors with `plasma-apply-colorscheme <Name>` and wallpaper
+  with `plasma-apply-wallpaperimage <path>`. Edit
+  `/usr/share/color-schemes/MartaRed.colors` for a system-wide change.
+- SDDM theme QML lives in `/usr/share/sddm/themes/marta/Main.qml`; the
+  autologin user/session/theme is in `/etc/sddm.conf.d/10-marta.conf`.
+- Autostart behavior lives in `~marta/.config/autostart/marta-gui.desktop`.
+- Display/HDR settings: use System Settings → Display & Monitor or
+  `kscreen-doctor -o` / `kscreen-doctor output.<name>.hdr.enable`.
 
 ## Build controls
 
-- Default: `MARTA_GUI=kwin`; build host needs `gcc` and `libgtk-4-dev`
-  (`pkg-config gtk4`). If missing, the build falls back to the text console
+- Default: `MARTA_GUI=plasma`; build host needs `gcc` and `libgtk-4-dev`
+  (`pkg-config gtk4`). The floor installs Plasma, KWin, SDDM, KScreen,
+  System Settings, Xorg for the SDDM greeter, and GTK4. If the GUI cannot
+  compile or Plasma/SDDM are missing, the build falls back to the text console
   service with a warning.
-- Text-only image: `MARTA_GUI=off ./build-floor.sh` (enables
-  `marta-console.service` on tty1).
-- Disable at runtime by setting `MARTA_GUI=off` in the service environment or
-  using the serial/ttyS0 console.
+- Text-only image: `MARTA_GUI=off ./build-floor.sh` (skips Plasma/SDDM and
+  enables `marta-console.service` on tty1).
 
 ## HDR notes
 
 KWin Wayland is the HDR-capable compositor; HDR output needs a real
-HDR-capable GPU/display and driver support (amd/Intel/NVIDIA as applicable).
-QEMU cannot validate HDR. Configure per-display color/HDR settings with KDE's
-KScreen (`kscreen-doctor`/systemsettings when installed) or KWin config.
+HDR-capable GPU/display and driver support (AMD/Intel/NVIDIA as applicable).
+QEMU cannot validate HDR. Configure per-display HDR with KDE's KScreen
+(`kscreen-doctor`) or System Settings.
+

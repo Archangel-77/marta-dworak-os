@@ -15,7 +15,7 @@
 | Boot to installer / language console | | |
 | Install to internal disk | | |
 | Reboot into installed floor | | |
-| Passwordless login on tty1 and ttyS0 | | |
+| SDDM autologin → Plasma Wayland → Marta GUI, and ttyS0 passwordless recovery login | | |
 | `marta-doctor` (0 fail) | | |
 | Model resolution writes/reads a file | | |
 | Queue while model stopped, replay on restart | | |

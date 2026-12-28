@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include <gtk/gtk.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -110,61 +111,129 @@ static void socket_path(char *buf, size_t len) {
         g_snprintf(buf, len, "%s/marta.sock", root);
 }
 
-static gpointer worker(gpointer data) {
-    const char *utterance = (const char *)data;
+static void build_request(char *req, size_t cap, const char *utterance) {
+    char *esc = json_escape(utterance);
+    const char *p = getenv("MARTA_USER");
+    char *person = p && *p ? json_escape(p) : NULL;
+    if (person)
+        g_snprintf(req, cap, "{\"kind\":\"utterance\",\"utterance\":\"%s\",\"person\":\"%s\"}\n", esc, person);
+    else
+        g_snprintf(req, cap, "{\"kind\":\"utterance\",\"utterance\":\"%s\",\"person\":null}\n", esc);
+    g_free(esc);
+    g_free(person);
+}
+
+static int connect_daemon(void) {
     char path[512];
     socket_path(path, sizeof(path));
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
-    if (fd < 0) {
-        msg_response = g_strdup("I could not reach the daemon. Use ttyS0 text console.");
-        g_idle_add(show_response, NULL);
-        g_free(data);
-        return NULL;
-    }
+    if (fd < 0) return -1;
     struct sockaddr_un addr;
     memset(&addr, 0, sizeof(addr));
     addr.sun_family = AF_UNIX;
     g_strlcpy(addr.sun_path, path, sizeof(addr.sun_path));
     if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) != 0) {
         close(fd);
-        const char *p = getenv("MARTA_USER");
-        char *person = p && *p ? json_escape(p) : NULL;
-        char *esc = json_escape(utterance);
-        char req[8192];
-        if (person)
-            g_snprintf(req, sizeof(req), "{\"kind\":\"utterance\",\"utterance\":\"%s\",\"person\":\"%s\"}\n", esc, person);
-        else
-            g_snprintf(req, sizeof(req), "{\"kind\":\"utterance\",\"utterance\":\"%s\",\"person\":null}\n", esc);
-        g_free(esc); g_free(person);
-        int qfd = open("/var/lib/marta/queue.jsonl", O_WRONLY | O_CREAT | O_APPEND, 0600);
-        if (qfd >= 0) {
-            (void)!write(qfd, utterance, strlen(utterance));
-            (void)!write(qfd, "\n", 1);
-            close(qfd);
-        }
-        msg_response = g_strdup("The daemon is away - I queued that for when it returns.");
-        g_idle_add(show_response, NULL);
-        g_free(data);
-        return NULL;
+        return -1;
     }
-    char *esc = json_escape(utterance);
+    return fd;
+}
+
+static int write_all(int fd, const char *buf, size_t len) {
+    size_t done = 0;
+    while (done < len) {
+        ssize_t n = write(fd, buf + done, len - done);
+        if (n <= 0) return -1;
+        done += (size_t)n;
+    }
+    return 0;
+}
+
+static int exchange(const char *utterance, char *reply, size_t reply_cap) {
+    int fd = connect_daemon();
+    if (fd < 0) return -1;
     char req[8192];
-    const char *p = getenv("MARTA_USER");
-    char *person = p && *p ? json_escape(p) : NULL;
-    if (person)
-        g_snprintf(req, sizeof(req), "{\"kind\":\"utterance\",\"utterance\":\"%s\",\"person\":\"%s\"}\n", esc, person);
-    else
-        g_snprintf(req, sizeof(req), "{\"kind\":\"utterance\",\"utterance\":\"%s\",\"person\":null}\n", esc);
-    g_free(esc); g_free(person);
-    (void)!write(fd, req, strlen(req));
-    char buf[16384];
-    ssize_t n = read(fd, buf, sizeof(buf) - 1);
+    build_request(req, sizeof(req), utterance);
+    if (write_all(fd, req, strlen(req)) != 0) {
+        close(fd);
+        return -2;
+    }
+    ssize_t n = read(fd, reply, reply_cap - 1);
     close(fd);
-    if (n <= 0) {
-        msg_response = g_strdup("No reply from Marta (is the daemon running?).");
+    if (n <= 0) return -2;
+    reply[n] = '\0';
+    return 0;
+}
+
+static void local_queue_path(char *buf, size_t len) {
+    const char *state = getenv("XDG_STATE_HOME");
+    if (state && *state) {
+        g_snprintf(buf, len, "%s/marta/queue.jsonl", state);
+        return;
+    }
+    const char *home = getenv("HOME");
+    if (!home || !*home) home = "/tmp";
+    g_snprintf(buf, len, "%s/.local/state/marta/queue.jsonl", home);
+}
+
+static void append_local_queue(const char *utterance) {
+    char path[1024];
+    local_queue_path(path, sizeof(path));
+    char *dir = g_path_get_dirname(path);
+    if (g_mkdir_with_parents(dir, 0700) != 0) {
+        g_free(dir);
+        return;
+    }
+    g_free(dir);
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0600);
+    if (fd < 0) return;
+    size_t len = strlen(utterance);
+    (void)write_all(fd, utterance, len);
+    (void)write_all(fd, "\n", 1);
+    close(fd);
+}
+
+static void flush_local_queue(void) {
+    char path[1024];
+    local_queue_path(path, sizeof(path));
+    gchar *contents = NULL;
+    gsize length = 0;
+    if (!g_file_get_contents(path, &contents, &length, NULL)) return;
+    (void)length;
+    gchar **lines = g_strsplit(contents, "\n", -1);
+    GString *remaining = g_string_new(NULL);
+    for (int i = 0; lines && lines[i]; ++i) {
+        g_strstrip(lines[i]);
+        if (!*lines[i]) continue;
+        char reply[16384];
+        if (exchange(lines[i], reply, sizeof(reply)) != 0) {
+            g_string_append(remaining, lines[i]);
+            g_string_append_c(remaining, '\n');
+        }
+    }
+    if (remaining->len == 0) {
+        unlink(path);
     } else {
-        buf[n] = '\0';
-        msg_response = parse_message(buf);
+        g_file_set_contents(path, remaining->str, (gssize)remaining->len, NULL);
+        chmod(path, 0600);
+    }
+    g_string_free(remaining, TRUE);
+    g_strfreev(lines);
+    g_free(contents);
+}
+
+static gpointer worker(gpointer data) {
+    const char *utterance = (const char *)data;
+    flush_local_queue();
+    char reply[16384];
+    int rc = exchange(utterance, reply, sizeof(reply));
+    if (rc == 0) {
+        msg_response = parse_message(reply);
+    } else if (rc == -1) {
+        append_local_queue(utterance);
+        msg_response = g_strdup("The daemon is away - I queued that for when it returns.");
+    } else {
+        msg_response = g_strdup("No reply from Marta (is the daemon running?).");
     }
     g_idle_add(show_response, NULL);
     g_free(data);

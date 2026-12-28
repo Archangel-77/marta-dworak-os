@@ -1,7 +1,7 @@
 # Architecture
 
 ```text
- tty1 / ttyS0 / serial console
+ SDDM → Plasma Wayland → GTK4 shell / ttyS0 / serial console
               │  natural language or direct marta commands
               ▼
         marta CLI ─── local Unix socket (newline JSON) ──► marta-daemon
@@ -31,7 +31,8 @@
   applies them. Off-vocabulary or malformed output is refused.
 - **I2 — floor usable without the model.** Text console and serial login work
   without ollama; intents queue in `queue.jsonl` and replay when the model
-  returns. Exiting the tty1 session drops to passwordless root login.
+  returns. Serial ttyS0 drops to passwordless root login; the text-only build
+  (`MARTA_GUI=off`) uses the tty1 `marta` session with the same fallback.
 - **I3 — journal is truth.** Each applied transaction records digest, intent,
   outcome, provenance, affected paths, preimages and postimages. `marta
   verify` and `marta-watchdog` detect divergence and restore journal state.
@@ -51,8 +52,14 @@ truncating to the valid prefix and reporting a warning. Legacy single-object
 
 - `marta-daemon.service` — persistent control plane, queue replay, bind/assert
   replay, variance log; `Restart=always`.
-- `marta-console.service` — interactive `marta` on tty1; on exit/Ctrl-C execs
-  `agetty` for passwordless recovery. Conflicts with `getty@tty1`.
+- `sddm.service` — display manager; autologins user `marta` into
+  `plasma.desktop` (Plasma 6 Wayland/KWin). Plasma autostarts the full-screen
+  GTK4 shell, which talks to the daemon socket as the `marta` user. Plasma and
+  System Settings remain beneath it for customization; logout returns to the
+  styled SDDM greeter.
+- `marta-console.service` — fallback interactive `marta` on tty1 used when the
+  GUI layer is unavailable or built with `MARTA_GUI=off`; on exit/Ctrl-C execs
+  `agetty` for passwordless recovery.
 - `serial-getty@ttyS0.service` — stock serial recovery login.
 - `ollama.service` — local model server bound to loopback, single model,
   memory limits (`MemoryHigh=75%`, `MemoryMax=85%`).
