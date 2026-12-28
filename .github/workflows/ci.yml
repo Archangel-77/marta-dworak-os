@@ -3,6 +3,8 @@ name: ci
 on:
   push:
   pull_request:
+  schedule:
+    - cron: '0 4 * * 0'
   workflow_dispatch:
     inputs:
       floor_image_url:
@@ -67,16 +69,23 @@ jobs:
       - uses: actions/checkout@v4
       - name: Shell syntax
         run: |
-          for f in build-floor.sh build-floor-machine.sh build-iso.sh build-usb.sh check-os.sh install.sh scripts/marta-gui-session scripts/setup-marta-plasma.sh scripts/sb-lib.sh scripts/sb-keys.sh; do
+          for f in build-floor.sh build-floor-machine.sh build-iso.sh build-usb.sh check-os.sh install.sh release.sh; do
             [ -e "$f" ] || continue
             bash -n "$f"
+          done
+          for f in scripts/*; do
+            [ -f "$f" ] || continue
+            first=$(head -1 "$f")
+            if echo "$first" | grep -q bash; then bash -n "$f";
+            elif echo "$first" | grep -qE '/sh( |$)'; then sh -n "$f"; fi
           done
       - name: Shellcheck
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq shellcheck
-          for f in build-floor.sh build-floor-machine.sh build-iso.sh build-usb.sh check-os.sh install.sh scripts/marta-gui-session scripts/setup-marta-plasma.sh scripts/sb-lib.sh scripts/sb-keys.sh; do
-            [ -e "$f" ] || continue
+          for f in build-floor.sh build-floor-machine.sh build-iso.sh build-usb.sh check-os.sh install.sh release.sh scripts/*; do
+            [ -f "$f" ] || continue
+            case "$f" in *.png|*.txt|*.md) continue ;; esac
             shellcheck -S error "$f"
           done
 
@@ -100,4 +109,33 @@ jobs:
             mv /tmp/marta-ci/floor.img /tmp/marta-ci/floor.raw
           fi
       - name: Boot smoke test (TCG when KVM unavailable)
-        run: MARTA_QEMU_TCG=1 timeout 600 ./check-os.sh /tmp/marta-ci/floor.raw
+        run: MARTA_QEMU_TCG=1 timeout 900 ./check-os.sh /tmp/marta-ci/floor.raw
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: qemu-smoke-log
+          path: /tmp/marta-ci/*.log
+
+  qemu-build-smoke:
+    # Scheduled/manual full floor build + BIOS/UEFI QEMU validation on the
+    # self-hosted Debian/WSL builder (needs debootstrap, kernel, GRUB, QEMU).
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && inputs.floor_image_url == ''
+    runs-on: [self-hosted, linux, x64, marta-builder]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pre-rebuild static checks
+        run: |
+          bash -n build-floor.sh build-iso.sh build-usb.sh check-os.sh release.sh
+          (cd tx && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test)
+      - name: Build floor and run QEMU checks
+        run: |
+          ./build-floor.sh > /tmp/marta-ci-floor.log 2>&1
+          MARTA_QEMU_TCG=1 timeout 1200 ./check-os.sh > /tmp/marta-ci-check.log 2>&1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: scheduled-qemu-logs
+          path: |
+            /tmp/marta-ci-floor.log
+            /tmp/marta-ci-check.log

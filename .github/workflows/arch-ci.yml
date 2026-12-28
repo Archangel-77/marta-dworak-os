@@ -1,0 +1,42 @@
+name: arch-ci
+
+on:
+  schedule:
+    - cron: '0 5 * * 0'
+  workflow_dispatch:
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate arch builder syntax
+        run: bash -n build-floor-machine.sh
+
+  qemu-arch:
+    # Requires a self-hosted builder with qemu-user-static/qemu-system-arm/riscv
+    # and debootstrap (see docs/building.md and todo 6.4/CI2).
+    runs-on: [self-hosted, linux, x64, marta-builder]
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [arm64, riscv64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and boot arch floor under QEMU
+        run: |
+          LOG="/tmp/marta-arch-${{ matrix.arch }}.log"
+          ARCH=${{ matrix.arch }} timeout 7200 ./build-floor-machine.sh > "$LOG" 2>&1
+          IMG="/opt/marta/floor-${{ matrix.arch }}.raw"
+          case "${{ matrix.arch }}" in
+            arm64) QEMU_BIN=qemu-system-aarch64; MACHINE="-M virt -cpu cortex-a72" ;;
+            riscv64) QEMU_BIN=qemu-system-riscv64; MACHINE="-M virt" ;;
+          esac
+          timeout 300 $QEMU_BIN $MACHINE -drive file="$IMG",if=virtio,format=raw -nographic -m 2G -smp 2 > "/tmp/marta-arch-boot-${{ matrix.arch }}.log" 2>&1 || true
+          grep -q 'Genesis login:' "/tmp/marta-arch-boot-${{ matrix.arch }}.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: arch-logs-${{ matrix.arch }}
+          path: /tmp/marta-arch*.log

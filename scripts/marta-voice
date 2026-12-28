@@ -10,6 +10,14 @@ elif [ -n "${HOME:-}" ] && [ -r "${HOME}/.config/marta/voice.conf" ]; then
   . "${HOME}/.config/marta/voice.conf"
 fi
 
+if [ "${MARTA_VOICE_DISABLED:-0}" = "1" ] || [ -f "${XDG_CONFIG_HOME:-${HOME:-/home/marta}/.config}/marta/voice-disabled" ] || [ -f /etc/marta/voice-disabled ]; then
+  case "${1:-}" in
+    available) echo "voice: disabled" ;;
+    *) echo "voice: disabled by user configuration" >&2 ;;
+  esac
+  exit 1
+fi
+
 RECORDER=${MARTA_VOICE_RECORDER:-arecord}
 STT=${MARTA_VOICE_STT:-whisper-cli}
 STT_MODEL=${MARTA_STT_MODEL:-}
@@ -59,6 +67,13 @@ case "$cmd" in
     wav=${1:-}
     [ -n "$wav" ] || voice_err "voice: missing input wav path"
     [ -f "$wav" ] || voice_err "voice: recording not found"
+    VOICE_SOCK=${MARTA_VOICE_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/marta-voice.sock}
+    if [ -S "$VOICE_SOCK" ] && need_cmd marta-voice-resident; then
+      if res=$(marta-voice-resident client transcribe "$wav" 2>/dev/null) && [ -n "$res" ]; then
+        printf '%s\n' "$res"
+        exit 0
+      fi
+    fi
     need_cmd "$STT" || voice_err "voice: local speech recognition '$STT' is not installed (install whisper.cpp/whisper-cli or set MARTA_VOICE_STT)"
     if [ -z "$STT_MODEL" ] || [ ! -f "$STT_MODEL" ]; then
       voice_err "voice: local speech model is not configured (set MARTA_STT_MODEL to a local whisper ggml model in /etc/marta/voice.conf)"
@@ -78,6 +93,12 @@ case "$cmd" in
   speak)
     text=${1:-}
     [ -n "$text" ] || exit 0
+    VOICE_SOCK=${MARTA_VOICE_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/marta-voice.sock}
+    if [ -S "$VOICE_SOCK" ] && need_cmd marta-voice-resident; then
+      if marta-voice-resident client speak "$text" >/dev/null 2>&1; then
+        exit 0
+      fi
+    fi
     # OmniVoice cross-lingual cloning: Polish reference -> English with Polish accent.
     if [ -n "$OMNIVOICE_REF_AUDIO" ] && [ -f "$OMNIVOICE_REF_AUDIO" ] && need_cmd "$OMNIVOICE_BIN"; then
       wav=$(mktemp "${TMPDIR:-/tmp}/marta-omni.XXXXXX.wav") || wav=""

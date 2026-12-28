@@ -78,3 +78,21 @@ HDR-capable GPU/display and driver support (AMD/Intel/NVIDIA as applicable).
 QEMU cannot validate HDR. Configure per-display HDR with KDE's KScreen
 (`kscreen-doctor`) or System Settings.
 
+## Help button, microphone privacy, and screen lock
+
+- **Help** sits beside **Persona** and opens the offline hub
+  (`/usr/share/marta/help/index.html`) through `/usr/local/bin/marta-help`.
+- **Mic** changes to a red **Stop/Wait…** indicator while recording. The
+  **Mute mic** button toggles a persistent mute state stored at
+  `~/.config/marta/mic-muted` (`Muted` indicator); a voice-disabled session
+  (`MARTA_VOICE_DISABLED=1` or `~/.config/marta/voice-disabled`) shows
+  **Voice off** and disables recording. See [voice.md](voice.md).
+- **Screen lock** is off by default to preserve kiosk autologin. Enable an
+  optional idle/resume lock for non-kiosk use with
+  `marta-screenlock on [timeout-seconds]`, disable with
+  `marta-screenlock off`, and inspect with `marta-screenlock status`. It writes
+  `~marta/.config/kscreenlockerrc`; log out/in for Plasma to reload it.
+- **GRUB theme:** the floor boots with a black/red Marta GRUB theme
+  (`/boot/grub/themes/marta`, Odra wallpaper) when graphics are available, with
+  automatic text-console fallback.
+

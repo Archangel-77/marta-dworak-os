@@ -1,0 +1,66 @@
+#!/bin/sh
+# Hardware detection and optional proprietary-NVIDIA guidance.
+# Open drivers (Mesa Vulkan + amdgpu/i915/xe/nouveau) stay the default.
+set -eu
+
+usage() {
+  echo "usage: marta-gpu status | nvidia-plan"
+}
+
+gpu_lines() {
+  if command -v lspci >/dev/null 2>&1; then
+    lspci -nnk 2>/dev/null | grep -EA3 'VGA compatible controller|3D controller|Display controller' || true
+  else
+    echo "lspci not installed"
+  fi
+}
+
+cmd=${1:-status}
+case "$cmd" in
+  help|-h|--help|usage)
+    usage
+    ;;
+  status)
+    echo "== GPU devices =="
+    gpu_lines
+    echo "== DRM nodes =="
+    ls -1 /dev/dri 2>/dev/null || echo "(no /dev/dri)"
+    if command -v vulkaninfo >/dev/null 2>&1; then
+      echo "== Vulkan summary =="
+      vulkaninfo --summary 2>/dev/null | head -40 || true
+    else
+      echo "vulkaninfo not installed"
+    fi
+    if command -v nvidia-smi >/dev/null 2>&1; then
+      echo "== NVIDIA =="
+      nvidia-smi -L 2>/dev/null || true
+    fi
+    echo "policy: open Mesa/Vulkan drivers are the default; proprietary NVIDIA is optional"
+    echo "see: docs/hardware-compatibility.md and 'marta-gpu nvidia-plan'"
+    ;;
+  nvidia-plan)
+    if ! gpu_lines | grep -qi 'nvidia'; then
+      echo "No NVIDIA PCI display device detected."
+    else
+      echo "NVIDIA device detected. Optional proprietary driver plan (not applied):"
+    fi
+    cat <<'EOF'
+1. Back up data; keep a serial/TTY rescue path.
+2. Ensure Debian non-free-firmware is enabled in /etc/apt/sources.list.
+3. As root: apt-get update && apt-get install -y nvidia-driver firmware-misc-nonfree
+4. Reboot; verify with: nvidia-smi && vulkaninfo --summary
+5. If boot fails, use serial ttyS0 to remove the driver or set nomodeset.
+Notes:
+- Leave open drivers (nouveau/Mesa) as default; only install proprietary when needed.
+- Vulkan/CUDA runner: build-time MARTA_CUDA=cuda_v12 bundles Ollama's CUDA runner;
+  the NVIDIA userspace driver must still be installed separately.
+- VA-API video decode: open Intel/AMD drivers are included; NVIDIA VA-API is
+  supported only via NVIDIA's own libva driver when packaged.
+- HDR/VRR and suspend/resume must be validated on physical hardware (todo 3.2/C1).
+EOF
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

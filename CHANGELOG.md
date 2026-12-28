@@ -8,8 +8,13 @@ CLI or image layout, and breaking changes are called out in release notes.
 
 ### Verified
 
+- Signed Secure Boot (`MARTA_SB_MODE=both`) rebuild: floor 8.0 GiB, compressed
+  2.8 GiB, ISO 3.5 GiB, USB 3.4 GiB. Prompt-driven `check-os.sh` passes
+  **66/66** checks under BIOS + UEFI. Signed floor and installer ISO booted
+  under OVMF Secure Boot with `EFI stub: UEFI Secure Boot is enabled` and
+  kernel lockdown confirmed.
 - Rebuilt floor/ISO/USB with the full Plasma + apps + daily-driver stack;
-  `check-os.sh` passes **48/48** checks under BIOS and UEFI. Final floor uses
+  `check-os.sh` passes under BIOS and UEFI. Final floor uses
   5.3 GiB of 7.9 GiB (71%); graphical QEMU screenshot confirms the black/red
   Marta GTK shell with dedication, Odra line, Persona, Mic, and Send controls.
 - Build fixes found during validation: always rebuild release binaries,
@@ -17,6 +22,34 @@ CLI or image layout, and breaking changes are called out in release notes.
   colors in network checks, normalize leading-slash/construct drift from the
   small resolver model, fix GTK button `background-image` styling, and move
   USB staging off `/tmp` tmpfs.
+
+### Added
+- Language-driven OS actions (`docs/actions.md`): deterministic whitelist for
+  firewall/network/backup/health status, backup run, whitelisted app launch as
+  `marta` on Wayland, and http/https URL playback in Haruna; model-offline
+  handling and `/var/lib/marta/actions.log` provenance.
+- Update/recovery UX: `marta update status`; `marta-backup.timer` + timer
+  enable/disable helper; `marta-reset --state-only --yes` / `--recovery`;
+  release `manifest.json` with channels and optional GPG signatures plus
+  `marta-verify-release`.
+- Next-batch desktop/installer: guided text installer with numbered disk
+  selection and explicit `YES` confirmation (`marta.target`/`marta.yes=1`
+  unattended paths retained); GRUB black/red Odra theme with console fallback;
+  GTK Help button; persistent Mute mic/Voice off indicator; optional
+  `marta-screenlock` toggle; default MIME associations for Chrome, Thunderbird,
+  Haruna, Okular, Gwenview, and LibreOffice.
+- Next-batch hardware/network: conditional VA-API drivers (`vainfo`), KDE
+  Connect with optional `marta-firewall-kdeconnect`, SANE/simple-scan, WireGuard/
+  OpenVPN/OpenConnect/VPNC NetworkManager plugins, `power-profiles-daemon`,
+  `marta-gpu status|nvidia-plan`, AppArmor + opt-in USBGuard, and optional
+  DNS-over-TLS via `marta-privacy`.
+- Voice/release/CI: offline `marta-voice-import`, resident
+  `marta-voice-resident` Unix-socket service with warm adapter protocol and
+  `marta-voice` integration, consent workflow docs; `marta sb status|enroll-mok|
+  enroll-db|verify-keys` Secure Boot helper + docs; release SBOM/
+  third-party inventory, artifact/manifest/SBOM signing with `MARTA_GPG_KEY`,
+  `marta-verify-release` signature enforcement, scheduled self-hosted QEMU and
+  ARM64/RISC-V CI workflows, arch builder fixes, and expanded benchmark metrics.
 
 ### Changed
 - Dedicated the OS with the message "Thank you for showing me how to walk

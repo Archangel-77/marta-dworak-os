@@ -82,10 +82,11 @@ sudo dd if=/opt/marta/marta-usb.img of=/dev/sdX bs=4M status=progress conv=fsync
 
 The USB image is GPT with a FAT32 ESP carrying GRUB (BIOS and UEFI), the
 kernel, and the installer initrd. When booted from USB, the installer skips the
-removable boot stick, lists internal disks >= 8 GiB, asks when there are
-several, and installs to the chosen one; pass `marta.target=/dev/sdX` on the
-kernel command line to choose a target or `marta.yes=1` for unattended
-single-disk mode. Platform-specific USB writing is in
+removable boot stick, lists internal disks >= 8 GiB as numbered entries, asks
+you to choose a disk and type `YES` to confirm erasing it; pass
+`marta.target=/dev/sdX` on the kernel command line to choose an exact target
+unattended, or `marta.yes=1` to choose the first eligible disk without prompts.
+Platform-specific USB writing is in
 [INSTALL.md](INSTALL.md#writing-usb-on-windows-linux-macos).
 
 ## Build and test the crate

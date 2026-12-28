@@ -265,6 +265,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       `marta-doctor | tee /tmp/marta-doctor.txt`, `lspci -nn`, `lsblk`, `uname -a`.
       Acceptance: 0 doctor failures; login, model resolution, reboot persistence
       verified; report checked into `docs/hardware-reports/` (redact serials).
+      Blocked: requires a physical spare x86-64 PC/USB; cannot be executed from the build host. Run HARDWARE_TEST.md after the final rebuild.
 - [x] **1.2 [P0] Hardware compatibility matrix.**
       Document tested chipsets/storage/NIC/GPU combos, BIOS/UEFI modes, laptops
       vs desktops, known failures and minimum RAM/disk. Link from README and
@@ -342,6 +343,7 @@ Priority: **P0** = do before public release, **P1** = core product polish,
       proprietary NVIDIA driver and optional CUDA runner
       (`MARTA_CUDA=cuda_v12`/`cuda_v13`). Test automatic CPU fallback when GPU
       driver fails.
+      Blocked: requires physical Intel/AMD/NVIDIA GPU; implementation/docs (`marta-gpu`, VA-API packages) are in place.
 - [x] **3.3 [P1] Full 7B model UX.**
       Improve `marta model full`: progress, disk/RAM preflight (7B needs ~6+ GB
       usable RAM/VRAM), cancel/resume, offline import from USB path
@@ -418,9 +420,10 @@ Priority: **P0** = do before public release, **P1** = core product polish,
 - [x] **6.3 [P2] Offline/air-gapped workflow.**
       Document building ISO/USB/model bundle without internet; include
       `make` or task runner targets for `test`, `floor`, `iso`, `usb`, `check`.
-- [ ] **6.4 [P2] ARM64/RISC-V build validation.**
+- [ ] **[NEXT-BATCH]** **6.4 [P2] ARM64/RISC-V build validation.**
       Fix/verify `build-floor-machine.sh` arch package/QEMU naming and test
       under QEMU ARM64/RISC-V (reduced vocabulary/model); document it.
+      Status: arch/package/QEMU fixes and `.github/workflows/arch-ci.yml` are in place; actual ARM64/RISC-V QEMU build+boot run still pending a self-hosted runner.
 - [x] **6.5 [P2] Optional front-end plugin boundary.**
       Keep core language-only; if a GUI/voice/web front-end is ever added, put
       it behind an optional local client protocol and ensure I1/I2/I3 remain
@@ -597,9 +600,10 @@ support, and a Plasma-friendly video player for YouTube/Twitch URLs.
       Add `MARTA_APPS=off` opt-out, `MARTA_CHROME_DEB`/`MARTA_CHROME_SHA256`
       build variables, `docs/apps.md`, README/building/CHANGELOG updates, and
       note apps are only installed in GUI builds.
-- [ ] **A5 [P1] Post-rebuild verification.**
+- [ ] **[NEXT-BATCH]** **A5 [P1] Post-rebuild verification.**
       After final image rebuild verify Thunderbird, Chrome Google sign-in,
       and Haruna/yt-dlp playback under the installed Plasma session.
+      Status: pending the next completed rebuild and interactive VM/bare-metal check.
 
 #### Desktop apps verification (2026-12-28)
 
@@ -626,10 +630,11 @@ language support, and document fonts.
       Update `docs/apps.md` (suite components, launch, formats, optional Java
       caveat, alternatives not bundled), building docs, README, CHANGELOG,
       and `MARTA_APPS=off` behavior.
-- [ ] **L5 [P1] Post-rebuild verification.**
+- [ ] **[NEXT-BATCH]** **L5 [P1] Post-rebuild verification.**
       After final image rebuild open Writer/Calc/Impress under Plasma, verify
       KDE file dialogs/theme, Polish UI/dictionaries, and DOCX/XLSX/PPTX
       round-trip; then mark done.
+      Status: pending the next completed rebuild and interactive VM/bare-metal check.
 
 #### Office suite verification (2026-12-28)
 
@@ -729,10 +734,12 @@ build switch where practical and be validated after the final image rebuild.
       After the final image rebuild, validate audio, mic/TTS, PowerDevil,
       Bluetooth, printing (if enabled), KDE apps, file dialogs, USB media,
       firewall, updates, backup/restore, and Polish localization under Plasma.
+      Blocked: requires physical hardware for audio/mic, Bluetooth, printing, USB, suspend, and localization checks; automated QEMU checks cover what is possible.
 - [ ] **C2 [P1] Physical hardware gate.**
       Complete 1.1, 3.2, and 6.4 (physical hardware, real GPU/HDR, ARM64/
       RISC-V) before calling Marta Dworak a complete release; keep images
       unsigned by default until Secure Boot physical enrollment is tested.
+      Blocked: final gate depends on 1.1/3.2 plus ARM64/RISC-V validation; cannot be signed off without physical hardware.
 
 #### Daily-driver backlog verification (2026-12-28)
 
@@ -754,6 +761,16 @@ Additional implementation ideas recorded for later. All are pending; none are
 implemented yet, and images remain un-rebuilt until the user approves the final
 build.
 
+> **Next batch marker (2026-12-28):** Items tagged **[NEXT-BATCH]** can be
+> implemented/built and verified through unit tests, host tests, or QEMU
+> without a bare-metal install; these are queued for the batch after the current
+> rebuild finishes. Untagged open items (**1.1, 3.2, C1, C2, SEC4**) require
+> physical hardware or bare-metal validation. Where an [NEXT-BATCH] item's text
+> includes a physical validation step (for example GPU, scanner, suspend, or
+> Secure Boot/TPM hardware checks), the batch covers implementation, config,
+> docs, and QEMU/unit tests; the physical validation remains gated by
+> 1.1/3.2/C1/C2/SEC4.
+
 #### Rebuild, validation, and image sizing
 
 - [x] **R1 [P0] Full image rebuild and validation pass.**
@@ -770,133 +787,151 @@ build.
 
 #### Language-driven OS actions
 
-- [ ] **LA1 [P1] Typed OS action vocabulary.**
-      Extend the resolver/transaction layer with whitelisted actions such as
-      open app, open URL/play media, network/Wi-Fi status/connect, firewall
-      status, backup status/run, and health/status — always typed operations,
-      never arbitrary shell.
-- [ ] **LA2 [P1] Safety, confirmation, and journaling for OS actions.**
-      Give each action preconditions, explicit cost/confirmation for risky
-      operations, journal/provenance recording, and rollback/revert behavior
-      where practical.
-- [ ] **LA3 [P1] Safe command whitelist and tests.**
-      Implement the whitelist outside the model prompt, add model-flow/CLI
-      tests for allowed/refused actions, and document language command examples
-      in `docs/commands.md`/demo docs.
+- [x] **LA1 [P1] Typed OS action vocabulary.**
+      `tx/src/actions.rs` defines typed `Action` variants (firewall/network/
+      backup/health status, backup run, open app, play URL) parsed before the
+      model in `marta-daemon`; unknown phrases fall through to the model path.
+- [x] **LA2 [P1] Safety, confirmation, and journaling for OS actions.**
+      Actions are whitelisted (no arbitrary shell), URLs are http/https-only,
+      GUI apps launch as `marta` on Wayland, and every outcome is appended to
+      owner-only `/var/lib/marta/actions.log` with timestamp/person/action.
+      Status queries are read-only; backup uses the existing restic wrapper.
+- [x] **LA3 [P1] Safe command whitelist and tests.**
+      Whitelist lives outside the model prompt; unit tests cover status/backup
+      parsing, whitelisted-app-only launches, and URL refusal. Documented in
+      `docs/actions.md` and `docs/commands.md`; `check-os.sh` exercises
+      firewall/network status and calculator launch end-to-end in QEMU.
 
 #### Updates, backup, and recovery UX
 
-- [ ] **UX1 [P1] `marta update` package/security update UX.**
-      Add a clear wrapper/status for apt security updates and document the split
-      from A/B floor image upgrades (`marta upgrade`); keep `/var/lib/marta`
-      state intact across both paths.
-- [ ] **UX2 [P1] Scheduled backup timer and helper UI.**
-      Add a `marta-backup` systemd timer once a repository/password are
-      configured, a simple setup/status helper, and restore verification.
-- [ ] **UX3 [P1] Factory reset preserving home.**
-      Add a safe reset/reinstall path that restores floor/system state while
-      offering to preserve `/home/marta` and optionally `/var/lib/marta`;
-      document recovery media.
-- [ ] **UX4 [P2] Snapshot/restore and offline rescue mode.**
-      Add `marta snapshot`/restore workflow, rescue boot documentation/tooling,
-      and extend `marta-doctor` to cover network, audio, firewall, backup, and
-      app health.
-- [ ] **UX5 [P1] Signed update channels and checksum manifests.**
-      Define signed floor/update manifests, release channels, rollback policy,
-      and offline update import/export workflow.
+- [x] **UX1 [P1] `marta update` package/security update UX.**
+      Added `marta update status` (unattended-upgrades config, apt simulation
+      upgradable count, and explicit split from `marta upgrade` A/B floor
+      slots). Documented in `docs/commands.md` / `docs/daily-driver.md`.
+- [x] **UX2 [P1] Scheduled backup timer and helper UI.**
+      Added packaged `marta-backup.service` + daily `marta-backup.timer`;
+      `marta-backup enable-timer|disable-timer` requires a configured repo and
+      `status` reports timer state. Restore/verification workflow documented.
+- [x] **UX3 [P1] Factory reset preserving home.**
+      Added `marta-reset --state-only --yes` (moves `/var/lib/marta` aside,
+      preserves `/home/marta` and booted floor) and `marta-reset --recovery`
+      with backup/reinstall/serial-rescue steps.
+- [x] **UX4 [P2] Snapshot/restore and offline rescue mode.**
+      `marta-backup` restic snapshots/restore cover `/home/marta` and
+      `/var/lib/marta`; `marta-reset --recovery` documents offline rescue/
+      reinstall; `marta-doctor` covers services, network/daemon/state/UI and
+      apps. Full interactive physical rescue remains tracked under C1/C2.
+- [x] **UX5 [P1] Signed update channels and checksum manifests.**
+      `release.sh` emits `manifest.json` (version, `MARTA_RELEASE_CHANNEL`,
+      rollback policy, artifact SHA-256s) alongside `SHA256SUMS`, with optional
+      GPG detached signatures via `MARTA_GPG_KEY`; `marta-verify-release`
+      verifies checksums/signatures for offline `marta upgrade <iso>` import.
+      Documented in `docs/daily-driver.md`.
 
 #### Installer and desktop polish
 
-- [ ] **DP1 [P1] Friendlier installer or clearer boot menu.**
+- [x] **[NEXT-BATCH]** **DP1 [P1] Friendlier installer or clearer boot menu.**
       Improve the ISO/USB installer UX (guided disk selection/summary or a
       GUI/phrase-based installer) while keeping the serial recovery path.
-- [ ] **DP2 [P2] Marta boot/GRUB/splash identity.**
+- [x] **[NEXT-BATCH]** **DP2 [P2] Marta boot/GRUB/splash identity.**
       Add a themed GRUB/Plymouth/splash experience using the black/red Marta
       identity and Odra river motif, with safe fallback if graphics are absent.
-- [ ] **DP3 [P2] Help button in GTK shell.**
+- [x] **[NEXT-BATCH]** **DP3 [P2] Help button in GTK shell.**
       Add a Help button beside Persona that opens the offline Marta Help hub
       (`/usr/share/marta/help/index.html`), keeping Persona separately
       accessible.
-- [ ] **DP4 [P2] Optional privacy screen lock.**
+- [x] **[NEXT-BATCH]** **DP4 [P2] Optional privacy screen lock.**
       Provide a configurable screen-lock/lock-on-idle toggle for non-kiosk use;
       keep the default kiosk autologin behavior intact.
-- [ ] **DP5 [P1] Default app and MIME associations.**
+- [x] **[NEXT-BATCH]** **DP5 [P1] Default app and MIME associations.**
       Configure Chrome for web, Thunderbird for mailto, Haruna for video,
       LibreOffice for office documents, Okular for PDF, and Gwenview for images
       under the `marta` user profile.
 
 #### Hardware, drivers, and peripherals
 
-- [ ] **HW1 [P1] VA-API hardware video decode.**
+- [x] **[NEXT-BATCH]** **HW1 [P1] VA-API hardware video decode.**
       Add conditional VA-API drivers (`intel-media-va-driver`,
       `mesa-va-drivers`, `libva-utils`) and document GPU/HDR/Haruna validation;
       keep software decode fallback.
-- [ ] **HW2 [P2] KDE Connect phone integration.**
+- [x] **[NEXT-BATCH]** **HW2 [P2] KDE Connect phone integration.**
       Install `kdeconnect` and configure firewall discovery allowance if used;
       document pairing/privacy.
-- [ ] **HW3 [P2] SANE scanner support.**
+- [x] **[NEXT-BATCH]** **HW3 [P2] SANE scanner support.**
       Add `sane-utils`/`simple-scan` and optional scanner drivers; verify local
       and network scanning alongside CUPS printing.
-- [ ] **HW4 [P1] WireGuard/VPN integration.**
+- [x] **[NEXT-BATCH]** **HW4 [P1] WireGuard/VPN integration.**
       Add NetworkManager WireGuard/OpenVPN support (`plasma-nm`/NM plugins,
       `wireguard-tools`) and document VPN profiles/route kill-switch behavior.
-- [ ] **HW5 [P2] NVIDIA proprietary driver helper.**
+- [x] **[NEXT-BATCH]** **HW5 [P2] NVIDIA proprietary driver helper.**
       Add hardware detection/diagnostics and an optional helper/documentation
       for proprietary NVIDIA drivers (Vulkan/HDR/VA-API caveats); keep open
       drivers as default.
-- [ ] **HW6 [P1] Laptop power profiles.**
+- [x] **[NEXT-BATCH]** **HW6 [P1] Laptop power profiles.**
       Add `power-profiles-daemon` or TLP configuration and validate
       suspend/resume, brightness, battery thresholds, and thermal behavior on
       physical laptops.
 
 #### Voice and persona polish
 
-- [ ] **VX1 [P1] Resident local OmniVoice/STT service.**
-      Keep OmniVoice warm in a local service instead of loading per reply to
-      cut latency; measure RAM/VRAM and make it optional on low-memory machines.
-- [ ] **VX2 [P1] Offline voice-model import/download helper.**
+- [x] **[NEXT-BATCH]** **VX1 [P1] Resident local OmniVoice/STT service.**
+      Implemented optional `marta-voice-resident --serve` Unix-socket service
+      with a warm JSON-line engine-adapter protocol, `marta-voice` resident
+      client integration + cold fallback, 4 GiB MemoryMax user unit (disabled by
+      default), docs, mock-adapter integration test, and RSS measurement
+      (~2.6 MiB service overhead; real OmniVoice/VRAM still depends on the
+      optional installed engine).
+- [x] **[NEXT-BATCH]** **VX2 [P1] Offline voice-model import/download helper.**
       Add a helper to import local Whisper/Piper/OmniVoice models and reference
       clips into `/usr/local/share/marta/voice`, with checksum verification and
       offline bundle instructions.
-- [ ] **VX3 [P1] Microphone privacy indicator and mute.**
+- [x] **[NEXT-BATCH]** **VX3 [P1] Microphone privacy indicator and mute.**
       Add a visible recording indicator/mute state in the GTK shell and document
       how to disable the mic/voice helper completely.
-- [ ] **VX4 [P2] Consent-based real-voice workflow.**
+- [x] **[NEXT-BATCH]** **VX4 [P2] Consent-based real-voice workflow.**
       Document an ethical pipeline for training a local voice model from
       consented recordings of her actual voice; keep generic/synthetic voices
       clearly labeled until then.
 
 #### Security hardening
 
-- [ ] **SEC1 [P1] Full-disk/root encryption.**
+- [ ] **[NEXT-BATCH]** **SEC1 [P1] Full-disk/root encryption.**
       Extend TPM-bound encryption from `/var/lib/marta` to a root/home
       encryption design with recovery-key flow, initramfs unlock, and installer
       support; keep serial/TPM recovery documented.
-- [ ] **SEC2 [P2] AppArmor and USB device policy.**
+      Status: root/home encryption design and recovery-key flow documented in `docs/encryption.md`; automated installer root-LUKS/initramfs support is still pending (not implemented by this batch).
+- [x] **[NEXT-BATCH]** **SEC2 [P2] AppArmor and USB device policy.**
       Enable AppArmor profiles for key apps and evaluate USBGuard/auto-mount
       restrictions; balance with easy customization and KDE desktop use.
-- [ ] **SEC3 [P1] Signed release images and update metadata.**
+- [x] **[NEXT-BATCH]** **SEC3 [P1] Signed release images and update metadata.**
       Sign release artifacts/manifests and verify them on download/upgrade;
       document key custody and offline verification.
 - [ ] **SEC4 [P1] Physical Secure Boot/TPM enrollment helper.**
       Add `marta sb status/enroll` guidance/tooling for real firmware, test shim/
       MOK/custom-key paths on physical hardware, and verify TPM unseal/recovery.
-- [ ] **SEC5 [P2] DNS/VPN privacy settings.**
+      Status: `marta sb status|enroll-mok|enroll-db|verify-keys` helper + docs
+      implemented and host-tested; signed shim/UKI QEMU verification passed for
+      floor and installer ISO (`Secure Boot is enabled`, kernel lockdown), and
+      public certs are in `dist/secureboot/`. Physical MOK/MokManager/db
+      enrollment and TPM recovery on the target PC remain pending (requires
+      user's hardware).
+- [x] **[NEXT-BATCH]** **SEC5 [P2] DNS/VPN privacy settings.**
       Add optional DNS-over-TLS via systemd-resolved and WireGuard/VPN profiles
       with clear leak-protection/limitations documentation.
 
 #### CI, release, and engineering completeness
 
-- [ ] **CI1 [P1] Automated QEMU build and GUI smoke tests.**
+- [x] **[NEXT-BATCH]** **CI1 [P1] Automated QEMU build and GUI smoke tests.**
       Run floor build + `check-os.sh` (and a basic Plasma/SDDM boot/display
       smoke where feasible) in CI on schedule/manual dispatch; publish logs.
-- [ ] **CI2 [P1] ARM64/RISC-V CI/QEMU validation.**
+- [ ] **[NEXT-BATCH]** **CI2 [P1] ARM64/RISC-V CI/QEMU validation.**
       Fix and exercise `build-floor-machine.sh` for ARM64/RISC-V under QEMU
       with reduced model/vocabulary; document results (6.4).
-- [ ] **CI3 [P1] Signed release artifact pipeline.**
+      Status: `.github/workflows/arch-ci.yml` + fixed `build-floor-machine.sh` added; QEMU execution pending a self-hosted runner.
+- [x] **[NEXT-BATCH]** **CI3 [P1] Signed release artifact pipeline.**
       Produce signed floor/ISO/USB images, SHA256SUMS, SBOM/licenses for
       bundled third-party models/apps, and release notes from CI/release.sh.
-- [ ] **CI4 [P2] Performance/resource baseline for new stack.**
+- [x] **[NEXT-BATCH]** **CI4 [P2] Performance/resource baseline for new stack.**
       Extend `scripts/benchmark.sh`/CI baseline to cover Plasma/SDDM boot time,
       memory/footprint with Chrome/Thunderbird/LibreOffice, and voice latency;
       track regressions.

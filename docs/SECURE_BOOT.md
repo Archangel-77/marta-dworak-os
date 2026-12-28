@@ -57,3 +57,26 @@ installer ISO and floor boot; both show `EFI stub: UEFI Secure Boot is enabled`
 and `Kernel is locked down from EFI Secure Boot`. Physical hardware validation
 still needs a real machine (Secure Boot off remains the fallback requirement
 for unsigned images).
+
+## Enrollment helper: `marta sb` / `marta-sb`
+
+```bash
+marta sb status                 # Secure Boot state, MOK summary, key files, TPM
+marta sb verify-keys            # check /opt/marta/sb/{mok,db}.{key,crt,der}
+sudo marta sb enroll-mok        # mokutil --import /opt/marta/sb/mok.der
+marta sb enroll-db              # print firmware db enrollment steps
+```
+
+`enroll-mok` imports the MOK certificate; choose a one-time password, reboot,
+and confirm **Enroll MOK** in MokManager while keeping Secure Boot on. On
+dual-boot PCs keep the Microsoft keys installed — do not replace PK/KEK/db with
+the custom key unless you are using a dedicated test machine, and have your
+BitLocker recovery key ready before changing firmware keys or boot order.
+Public certificates for the current signed build are staged (public only) in
+`dist/secureboot/` (`mok.der` for shim/MOK, `db.crt` for custom-db firmware);
+private keys remain in `/opt/marta/sb` on the build host and must be backed up
+offline.
+`MARTA_SB_KEY_DIR` overrides `/opt/marta/sb`; `MARTA_SB_DRY_RUN=1` makes
+`enroll-mok` print the command without changing MOK state. Firmware db/UKI
+enrollment and MokManager confirmation are physical operations and remain
+tracked as SEC4 until verified on the target PC.

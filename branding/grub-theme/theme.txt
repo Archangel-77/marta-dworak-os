@@ -1,0 +1,20 @@
+# Marta Dworak — black/red GRUB theme with the Odra ribbon wallpaper.
+title-text: ""
+desktop-image: "background.png"
+desktop-color: "#050505"
+terminal-font: "Unifont Regular 16"
+
++ boot_menu {
+    left = 18%
+    top = 32%
+    width = 64%
+    height = 44%
+    item_font = "Unifont Regular 16"
+    item_color = "#f6e7e9"
+    selected_item_color = "#ffffff"
+    item_height = 30
+    item_padding = 12
+    item_spacing = 10
+    icon_width = 0
+    icon_height = 0
+}

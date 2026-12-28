@@ -17,6 +17,8 @@ usage: marta-backup COMMAND
   run                    back up /home/marta and /var/lib/marta (run as root)
   snapshots              list snapshots
   restore SNAPSHOT TARGET restore SNAPSHOT into TARGET (default /)
+  enable-timer           enable the daily marta-backup.timer systemd timer
+  disable-timer          disable the daily marta-backup.timer systemd timer
 
 Configuration: /etc/marta/backup.conf (MARTA_BACKUP_REPO,
 MARTA_BACKUP_PASSWORD_FILE, optional MARTA_BACKUP_PATHS).
@@ -74,7 +76,20 @@ case "$cmd" in
     else
       echo "marta-backup: repo=not configured ($CONF)"
     fi
+    if command -v systemctl >/dev/null 2>&1; then
+      echo "marta-backup: timer=$(systemctl is-active marta-backup.timer 2>/dev/null || true)"
+    fi
     exit 0
+    ;;
+  enable-timer)
+    need_restic
+    need_repo
+    systemctl enable --now marta-backup.timer
+    echo "marta-backup: daily timer enabled"
+    ;;
+  disable-timer)
+    systemctl disable --now marta-backup.timer 2>/dev/null || true
+    echo "marta-backup: daily timer disabled"
     ;;
   init)
     need_restic

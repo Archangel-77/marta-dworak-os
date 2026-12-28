@@ -9,11 +9,11 @@ Debian host) with the host kernel matching the floor's kernel package.
 sudo apt-get update
 sudo apt-get install -y debootstrap qemu-system-x86 qemu-utils ovmf \
   grub2-common grub-efi-amd64-bin grub-pc-bin dosfstools mtools xorriso \
-  squashfs-tools busybox-static cpio
+  squashfs-tools busybox-static cpio pigz
 ```
 
-Rust is expected at `/root/.cargo/bin`; `build-floor.sh` runs `cargo build
---release` if the release binaries are missing. The default graphical layer
+Rust is expected at `/root/.cargo/bin` (or on `PATH`); `build-floor.sh` always
+runs `cargo build --release` and fails the build if it fails. The default graphical layer
 needs `gcc` and `libgtk-4-dev` (`pkg-config gtk4`) on the build host, and
 installs KDE Plasma 6, KWin Wayland, SDDM, and the GTK4 shell into the floor
 automatically. Use `MARTA_GUI=off` for a text-only floor; see [gui.md](gui.md).
@@ -45,6 +45,21 @@ help) are enabled by default and can be skipped with `MARTA_EXTRAS=off`; see
 
 `Makefile` wraps these as `make test|harness|floor|iso|usb|check|release`.
 
+### Rebuild speedups
+
+- **Apt package/list cache:** `build-floor.sh` bind-mounts persistent caches
+  from `/var/cache/marta-apt/archives` and `/var/cache/marta-apt/lists`
+  (override with `MARTA_APT_CACHE`) so packages are not re-downloaded on every
+  rebuild. Google Chrome is cached at
+  `/var/cache/marta-apt/google-chrome-stable_current_amd64.deb` (override with
+  `MARTA_CHROME_CACHE` or `MARTA_CHROME_DEB`).
+- **Fast/parallel floor compression:** `build-iso.sh` uses `pigz -3 -p <nproc>`
+  when installed (otherwise `gzip -6`) and reuses `/opt/marta/floor.raw.gz` via a
+  hardlink when it is newer than `floor.raw` (override with
+  `MARTA_FLOOR_GZ_CACHE`). ISO staging lives under `/var/tmp`, not tmpfs.
+- **Incremental Rust binaries:** the Cargo cache in `tx/target` is reused;
+  only changed crates are recompiled.
+
 ## Air-gapped / offline build
 
 1. Pre-install the host packages and Rust toolchain.
@@ -66,6 +81,25 @@ help) are enabled by default and can be skipped with `MARTA_EXTRAS=off`; see
 local metrics; `--check docs/performance-baseline.txt` fails on regressions
 beyond `MARTA_BENCH_FACTOR` (default 3) + `MARTA_BENCH_SLACK_MS` (default 250).
 CI runs the same check against the committed baseline and uploads the report.
+`benchmark.sh` also reports `boot_ms` (from `systemd-analyze`), RSS for
+Plasma/Chrome/Thunderbird/LibreOffice/Haruna when present, and optional
+`voice_speak_ms` with `MARTA_BENCH_VOICE=1`; `_rss_kb` metrics are checked with
+the same regression factor (slack 0). Update `docs/performance-baseline.txt`
+from a Plasma VM run when changing the desktop stack.
+
+## CI workflows and release verification
+
+- `.github/workflows/ci.yml` runs Rust fmt/clippy/tests, GUI compile, shell
+  syntax/shellcheck, benchmark smoke, and audit; it also has scheduled/manual
+  self-hosted `qemu-build-smoke` (floor build + `check-os.sh`) and an optional
+  artifact QEMU smoke.
+- `.github/workflows/arch-ci.yml` runs `build-floor-machine.sh` + QEMU boot
+  checks for ARM64/RISC-V on a self-hosted builder with `qemu-user-static`.
+- `.github/workflows/release.yml` builds on the `marta-builder` runner, signs
+  when `MARTA_GPG_KEY` is configured, publishes `manifest.json`, `SBOM.json`,
+  `THIRD_PARTY.md`, optional `*.asc`, and verifies the release directory. See
+  [release-signing.md](release-signing.md) for key custody and offline update
+  verification.
 
 ## CI and release workflow
 

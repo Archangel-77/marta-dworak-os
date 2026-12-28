@@ -1,0 +1,64 @@
+#!/bin/sh
+# Optional KDE Connect LAN discovery allowance for the default-deny firewall.
+set -eu
+
+DIR=${MARTA_NFT_DIR:-/etc/nftables.d}
+PROFILE=${MARTA_KDE_CONNECT_PROFILE:-$DIR/kdeconnect.nft}
+BASE=${MARTA_NFT_CONF:-/etc/nftables.conf}
+
+usage() {
+  echo "usage: marta-firewall-kdeconnect status | on | off"
+}
+
+apply_rules() {
+  if [ -n "${MARTA_FIREWALL_NO_APPLY:-}" ] || ! command -v nft >/dev/null 2>&1; then
+    return 0
+  fi
+  if [ -f "$BASE" ]; then
+    nft -f "$BASE"
+  else
+    nft -f "$PROFILE"
+  fi
+}
+
+cmd=${1:-status}
+case "$cmd" in
+  help|-h|--help|usage)
+    usage
+    ;;
+  status)
+    if [ -f "$PROFILE" ] && grep -q 'dport 1714-1764' "$PROFILE"; then
+      echo "kdeconnect firewall: on ($PROFILE; UDP/TCP 1714-1764)"
+    else
+      echo "kdeconnect firewall: off (default-deny; KDE Connect discovery blocked)"
+    fi
+    ;;
+  on)
+    mkdir -p "$DIR"
+    cat > "$PROFILE" <<'EOF'
+# Optional KDE Connect LAN discovery (TCP/UDP 1714-1764), managed by
+# marta-firewall-kdeconnect. Enable only on trusted local networks.
+table inet marta_kdeconnect {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        udp dport 1714-1764 accept
+        tcp dport 1714-1764 accept
+    }
+}
+EOF
+    chmod 644 "$PROFILE"
+    apply_rules
+    echo "kdeconnect firewall: on (trusted LAN discovery allowed)"
+    ;;
+  off)
+    mkdir -p "$DIR"
+    printf '# KDE Connect firewall allowance disabled.\n' > "$PROFILE"
+    chmod 644 "$PROFILE"
+    apply_rules
+    echo "kdeconnect firewall: off"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

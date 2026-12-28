@@ -39,13 +39,16 @@ sudo ./build-usb.sh
 sudo dd if=/opt/marta/marta-usb.img of=/dev/sdX bs=4M status=progress conv=fsync
 ```
 
-The installer skips the removable USB stick it booted from. It lists whole
-internal disks of at least 8 GiB with size/model; if there is exactly one it
-installs there, if there are several it asks on the console for the device
-path (erasing it). Add `marta.target=/dev/sdX` on the GRUB kernel line to skip
-the prompt, or `marta.yes=1` for unattended single-disk installs. If writing
-fails, the installer does not power off: it reports that the target may be
-partial and drops to a recovery shell so you can retry.
+The installer skips the removable USB stick it booted from. It lists eligible
+whole internal disks (>= 8 GiB) as numbered entries with device, size, and
+model, then asks for a number or `/dev/sdX` path and requires typing `YES` to
+confirm before erasing anything. This confirmation is required even with a
+single disk. For unattended runs, pass `marta.target=/dev/sdX` on the GRUB
+kernel line (selects that exact disk, no prompts) or `marta.yes=1` (chooses the
+first eligible internal disk, no prompts) — avoid `marta.yes=1` on multi-disk
+machines. Add the line by pressing `e` in GRUB. If writing fails, the installer
+does not power off: it reports that the target may be partial and drops to a
+recovery shell so you can retry.
 
 ### Writing USB on Windows, Linux, macOS
 

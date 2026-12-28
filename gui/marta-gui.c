@@ -20,15 +20,84 @@ static GtkWidget *history_view;
 static GtkWidget *entry_widget;
 static GtkWidget *send_button;
 static GtkWidget *mic_button;
+static GtkWidget *mute_button;
 static GtkTextBuffer *history_buffer;
 static GSubprocess *recorder_proc = NULL;
 static gchar *voice_wav = NULL;
 static gchar *voice_tmpdir = NULL;
 static gboolean voice_pending_reply = FALSE;
+static gboolean mic_muted = FALSE;
+static gboolean voice_disabled = FALSE;
 
 static void send_utterance(GtkWidget *widget, gpointer data);
 static void speak_reply(const char *text);
 static void voice_abort_recording(void);
+static void append_history(const char *prefix, const char *text);
+
+static gboolean env_true(const char *name) {
+    const char *v = getenv(name);
+    return v && *v && strcmp(v, "0") != 0 && strcmp(v, "false") != 0;
+}
+
+static gchar *marta_config_file(const char *name) {
+    const char *home = getenv("HOME");
+    if (!home || !*home) home = "/home/marta";
+    return g_build_filename(home, ".config", "marta", name, NULL);
+}
+
+static void apply_mic_state(void) {
+    if (!mic_button) return;
+    gtk_widget_remove_css_class(mic_button, "muted");
+    if (voice_disabled) {
+        gtk_button_set_label(GTK_BUTTON(mic_button), "Voice off");
+        gtk_widget_set_sensitive(mic_button, FALSE);
+        gtk_widget_add_css_class(mic_button, "muted");
+        gtk_widget_set_tooltip_text(mic_button, "Voice input is disabled");
+    } else if (mic_muted) {
+        gtk_button_set_label(GTK_BUTTON(mic_button), "Muted");
+        gtk_widget_set_sensitive(mic_button, FALSE);
+        gtk_widget_add_css_class(mic_button, "muted");
+        gtk_widget_set_tooltip_text(mic_button, "Microphone is muted");
+    } else {
+        gtk_button_set_label(GTK_BUTTON(mic_button), "Mic");
+        gtk_widget_set_sensitive(mic_button, TRUE);
+        gtk_widget_set_tooltip_text(mic_button, "Local push-to-talk microphone");
+    }
+    if (mute_button) {
+        gtk_button_set_label(GTK_BUTTON(mute_button), mic_muted ? "Unmute mic" : "Mute mic");
+        gtk_widget_set_sensitive(mute_button, !voice_disabled);
+    }
+}
+
+static void open_help(GtkWidget *widget, gpointer data) {
+    (void)widget; (void)data;
+    GError *err = NULL;
+    if (!g_spawn_command_line_async("/usr/local/bin/marta-help", &err)) {
+        const char *msg = (err && err->message) ? err->message : "Could not open Marta Help.";
+        append_history("Marta: ", msg);
+        if (err) g_error_free(err);
+    }
+}
+
+static void toggle_mute(GtkWidget *widget, gpointer data) {
+    (void)widget; (void)data;
+    if (voice_disabled) return;
+    mic_muted = !mic_muted;
+    if (mic_muted && recorder_proc) voice_abort_recording();
+    gchar *path = marta_config_file("mic-muted");
+    if (mic_muted) {
+        gchar *dir = g_path_get_dirname(path);
+        g_mkdir_with_parents(dir, 0700);
+        g_file_set_contents(path, "1\n", -1, NULL);
+        g_free(dir);
+        append_history("Marta: ", "Microphone muted. Click Unmute mic to enable voice input.");
+    } else {
+        g_remove(path);
+        append_history("Marta: ", "Microphone unmuted.");
+    }
+    g_free(path);
+    apply_mic_state();
+}
 
 static void append_history(const char *prefix, const char *text) {
     GtkTextIter end;
@@ -59,7 +128,7 @@ static gboolean show_response(gpointer data) {
     g_free(msg_response);
     msg_response = NULL;
     gtk_widget_set_sensitive(send_button, TRUE);
-    if (mic_button) gtk_widget_set_sensitive(mic_button, TRUE);
+    if (!recorder_proc) apply_mic_state();
     gtk_widget_grab_focus(entry_widget);
     return G_SOURCE_REMOVE;
 }
@@ -305,9 +374,7 @@ typedef struct {
 
 static gboolean voice_result_ready(gpointer data) {
     VoiceResult *res = data;
-    gtk_widget_set_sensitive(mic_button, TRUE);
-    gtk_button_set_label(GTK_BUTTON(mic_button), "Mic");
-    gtk_widget_remove_css_class(mic_button, "recording");
+    apply_mic_state();
     if (res->text && *res->text) {
         gtk_editable_set_text(GTK_EDITABLE(entry_widget), res->text);
         voice_pending_reply = TRUE;
@@ -374,6 +441,14 @@ static gpointer voice_worker(gpointer data) {
 
 static void start_recording(void) {
     if (recorder_proc) return;
+    if (voice_disabled) {
+        append_history("Marta: ", "Voice input is disabled in this session.");
+        return;
+    }
+    if (mic_muted) {
+        append_history("Marta: ", "Microphone is muted. Click Unmute mic to enable voice input.");
+        return;
+    }
     if (!g_file_test(voice_helper_path(), G_FILE_TEST_IS_EXECUTABLE)) {
         append_history("Marta: ", "The local voice helper is not installed. Ask the builder to enable voice in docs/voice.md.");
         return;
@@ -575,6 +650,16 @@ static void activate(GtkApplication *app, gpointer user_data) {
     gtk_widget_add_css_class(persona_button, "persona");
     g_signal_connect(persona_button, "clicked", G_CALLBACK(show_persona), app);
     gtk_box_append(GTK_BOX(row), persona_button);
+    GtkWidget *help_button = gtk_button_new_with_label("Help");
+    gtk_widget_set_tooltip_text(help_button, "Open offline Marta Help");
+    gtk_widget_add_css_class(help_button, "help");
+    g_signal_connect(help_button, "clicked", G_CALLBACK(open_help), NULL);
+    gtk_box_append(GTK_BOX(row), help_button);
+    mute_button = gtk_button_new_with_label("Mute mic");
+    gtk_widget_set_tooltip_text(mute_button, "Mute or unmute microphone input");
+    gtk_widget_add_css_class(mute_button, "mute");
+    g_signal_connect(mute_button, "clicked", G_CALLBACK(toggle_mute), NULL);
+    gtk_box_append(GTK_BOX(row), mute_button);
     send_button = gtk_button_new_with_label("Send");
     gtk_widget_add_css_class(send_button, "marta-send");
     g_signal_connect(send_button, "clicked", G_CALLBACK(send_utterance), NULL);
@@ -603,8 +688,10 @@ static void activate(GtkApplication *app, gpointer user_data) {
         ".mic:hover { background-color: #163244; background-image: none; }"
         ".mic.recording { background-color: #931522; background-image: none; color: #ffffff; border-color: #e22838; }"
         ".mic:disabled { background-color: #0b141a; background-image: none; color: #5f7888; }"
-        ".persona { background-color: #120b0c; background-image: none; color: #9fb6c9; border: 1px solid #2b3d4a; border-radius: 10px; padding: 10px 16px; }"
-        ".persona:hover { background-color: #182530; background-image: none; }"
+        ".mic.muted { background-color: #1a0d0f; background-image: none; color: #d98a93; border-color: #7d1620; }"
+        ".persona, .help, .mute { background-color: #120b0c; background-image: none; color: #9fb6c9; border: 1px solid #2b3d4a; border-radius: 10px; padding: 10px 16px; }"
+        ".persona:hover, .help:hover, .mute:hover { background-color: #182530; background-image: none; }"
+        ".help:disabled, .mute:disabled { background-color: #0b141a; background-image: none; color: #5f7888; }"
         ".persona-dialog { background-color: #050505; }"
         ".persona-title { font-size: 22px; font-weight: 700; letter-spacing: 3px; color: #d21f2f; }"
         ".persona-text { background-color: transparent; color: #f4dfe2; font-size: 14px; }"
@@ -614,6 +701,13 @@ static void activate(GtkApplication *app, gpointer user_data) {
         GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     g_object_unref(css);
 
+    gchar *mute_file = marta_config_file("mic-muted");
+    gchar *voice_off_file = marta_config_file("voice-disabled");
+    voice_disabled = env_true("MARTA_VOICE_DISABLED") || g_file_test(voice_off_file, G_FILE_TEST_EXISTS);
+    mic_muted = env_true("MARTA_MIC_MUTED") || g_file_test(mute_file, G_FILE_TEST_EXISTS);
+    g_free(mute_file);
+    g_free(voice_off_file);
+    apply_mic_state();
     append_history("", "Marta is here. Say what you need.");
     gtk_window_present(GTK_WINDOW(window_widget));
     gtk_widget_grab_focus(entry_widget);

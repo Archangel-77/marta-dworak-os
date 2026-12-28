@@ -1,0 +1,97 @@
+#!/bin/sh
+# Secure Boot / TPM enrollment status and guidance helper.
+set -eu
+
+KEY_DIR=${MARTA_SB_KEY_DIR:-/opt/marta/sb}
+
+usage() {
+  cat <<'EOF'
+usage: marta-sb status
+       marta-sb enroll-mok [mok.der]
+       marta-sb enroll-db [db.crt]
+       marta-sb verify-keys
+
+status      show Secure Boot state, MOK enrollment summary, signing keys, TPM
+enroll-mok  import the MOK certificate with mokutil (reboot -> MokManager)
+enroll-db   print firmware setup steps to enroll the custom db certificate
+verify-keys verify the signing key files in MARTA_SB_KEY_DIR (default /opt/marta/sb)
+EOF
+}
+
+sb_state() {
+  if command -v mokutil >/dev/null 2>&1; then
+    out=$(mokutil --sb-state 2>&1 || true)
+    echo "secure-boot: $out"
+  elif ls /sys/firmware/efi/efivars/SecureBoot-* >/dev/null 2>&1; then
+    f=$(ls /sys/firmware/efi/efivars/SecureBoot-* | head -1)
+    val=$(od -An -tu1 -j4 -N1 "$f" 2>/dev/null | tr -d ' ')
+    [ "$val" = "1" ] && echo "secure-boot: enabled" || echo "secure-boot: disabled"
+  else
+    echo "secure-boot: unknown (legacy BIOS or no EFI vars)"
+  fi
+}
+
+cmd=${1:-status}
+if [ $# -gt 0 ]; then shift; fi
+case "$cmd" in
+  help|-h|--help|usage)
+    usage
+    ;;
+  status)
+    sb_state
+    if command -v mokutil >/dev/null 2>&1; then
+      echo "mok:"
+      mokutil --list-enrolled 2>/dev/null | grep -E 'Subject:|SHA1 Fingerprint:' | head -12 || echo "  (none or mokutil unavailable)"
+    else
+      echo "mok: mokutil not installed"
+    fi
+    echo "keys: $KEY_DIR"
+    for f in mok.der mok.crt db.crt db.der; do
+      if [ -s "$KEY_DIR/$f" ]; then echo "  $f: present"; else echo "  $f: missing"; fi
+    done
+    if [ -e /dev/tpm0 ] || [ -e /dev/tpmrm0 ]; then echo "tpm: present"; else echo "tpm: not detected"; fi
+    echo "note: physical Secure Boot enrollment (MOK/MokManager or firmware db)"
+    echo "      must be confirmed on the target PC; keep existing Microsoft keys"
+    echo "      for Windows dual-boot. See docs/SECURE_BOOT.md."
+    ;;
+  enroll-mok)
+    cert=${1:-$KEY_DIR/mok.der}
+    [ -s "$cert" ] || { echo "marta-sb: missing MOK certificate: $cert" >&2; exit 2; }
+    command -v mokutil >/dev/null 2>&1 || { echo "marta-sb: mokutil is not installed" >&2; exit 1; }
+    if [ -n "${MARTA_SB_DRY_RUN:-}" ]; then
+      echo "marta-sb: would run: mokutil --import $cert"
+      exit 0
+    fi
+    echo "marta-sb: importing MOK certificate $cert"
+    echo "marta-sb: you will choose a one-time password, reboot, and confirm in MokManager (Enroll MOK)"
+    mokutil --import "$cert"
+    ;;
+  enroll-db)
+    cert=${1:-$KEY_DIR/db.crt}
+    [ -s "$cert" ] || { echo "marta-sb: missing db certificate: $cert" >&2; exit 2; }
+    cat <<EOF
+Custom-db / UKI enrollment is a firmware operation (cannot be automated safely):
+1. Copy $cert to a FAT32 USB stick.
+2. In UEFI setup, enroll it under db (or use KeyTool/virt-fw-vars).
+3. DO NOT replace PK/KEK/Microsoft db entries if Windows must keep booting.
+4. Reboot and verify Secure Boot remains enabled; have BitLocker recovery ready.
+Certificate: $cert
+EOF
+    ;;
+  verify-keys)
+    ok=1
+    for f in mok.key mok.crt mok.der db.key db.crt db.der; do
+      if [ -s "$KEY_DIR/$f" ]; then echo "OK   $f"; else echo "MISS $f"; ok=0; fi
+    done
+    [ "$ok" = "1" ] || { echo "marta-sb: run scripts/sb-keys.sh on the build host or provide MARTA_SB_KEY_DIR" >&2; exit 1; }
+    if command -v openssl >/dev/null 2>&1; then
+      openssl x509 -in "$KEY_DIR/mok.crt" -noout -subject -enddate 2>/dev/null || true
+      openssl x509 -in "$KEY_DIR/db.crt" -noout -subject -enddate 2>/dev/null || true
+    fi
+    echo "marta-sb: key files present (back them up offline)"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

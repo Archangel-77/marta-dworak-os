@@ -88,3 +88,51 @@ UEFI, including NetworkManager/resolved services, `NM_STATE=connected`, DHCP
 - Wi-Fi passphrases and connection profiles are stored by NetworkManager in
   `/etc/NetworkManager/system-connections` with root-only permissions; do not
   copy them into the image or repository.
+
+## VPN — WireGuard and OpenVPN
+
+The image includes `wireguard-tools` and NetworkManager plugins
+(`network-manager-openvpn`, `network-manager-openconnect`,
+`network-manager-vpnc`) alongside `plasma-nm`:
+
+1. Open **System Settings → Network → Connections** (or `nmcli connection add`).
+2. Add a WireGuard or OpenVPN profile and import/enter your private key or
+   certificate; keep secrets out of the repository and transcripts.
+3. Activate the profile and verify routes with `ip route` and
+   `resolvectl status`.
+
+There is **no automatic VPN kill switch**: while a tunnel is active, some
+traffic could leak outside it if routes/DNS change. For stricter isolation,
+configure firewall output rules or a dedicated network namespace; document any
+kill-switch policy you add. Secrets live in root-only NetworkManager profiles
+(KWallet is disabled for the kiosk session).
+
+## DNS-over-TLS privacy toggle
+
+Optional opportunistic DNS-over-TLS via systemd-resolved:
+
+```bash
+marta-privacy status
+sudo marta-privacy dns-tls on
+sudo marta-privacy dns-tls off
+```
+
+`on` writes `/etc/systemd/resolved.conf.d/10-marta-privacy.conf` with
+`DNSOverTLS=opportunistic` and restarts `systemd-resolved`. Opportunistic mode
+uses TLS when the resolver supports it but does not enforce authentication for
+every lookup; for stricter privacy use a trusted VPN resolver and verify with
+`resolvectl status`. The firewall remains default-deny inbound.
+
+## KDE Connect firewall allowance
+
+KDE Connect is installed but LAN discovery is blocked by the default-deny
+firewall. On trusted local networks only:
+
+```bash
+sudo marta-firewall-kdeconnect status
+sudo marta-firewall-kdeconnect on    # TCP/UDP 1714-1764 for LAN discovery
+sudo marta-firewall-kdeconnect off   # return to default-deny
+```
+
+Pairing should be confirmed on both devices; do not enable discovery on
+untrusted networks.

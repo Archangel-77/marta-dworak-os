@@ -173,3 +173,89 @@ sent to `marta`, and the reply is spoken with `piper` or `espeak-ng`. Press
   `MARTA_REDACT=1` masks emails/IPs).
 - There is no wake word or always-on listening; recording only starts when the
   user clicks **Mic**.
+- **Mute / disable:** the shell shows a red **Stop** indicator while recording
+  and a persistent **Muted** state toggled by **Mute mic**
+  (`~/.config/marta/mic-muted`). To disable voice completely, set
+  `MARTA_VOICE_DISABLED=1` or create `~/.config/marta/voice-disabled`;
+  `marta-voice` refuses record/transcribe/speak and the shell shows
+  **Voice off**. Remove the file or unset the variable to re-enable.
+
+## Offline model/binary import (`marta-voice-import`)
+
+Use `marta-voice-import` to stage local Whisper/Piper/OmniVoice assets without
+network access:
+
+```bash
+marta-voice-import status
+marta-voice-import stt /media/usb/ggml-base.en.bin
+marta-voice-import tts /media/usb/en_US-amy-medium.onnx [/media/usb/config.json]
+marta-voice-import ref /media/usb/pl-reference.wav
+marta-voice-import binary stt /media/usb/whisper-cli
+marta-voice-import binary tts /media/usb/piper
+marta-voice-import binary omnivoice /path/to/omnivoice-infer
+```
+
+Files install under `/usr/local/share/marta/voice` (binaries under
+`/usr/local/bin`) and `/etc/marta/voice.conf` is updated. Set
+`MARTA_VOICE_SHA256=<64-hex>` to verify the source file before copying.
+`MARTA_VOICE_DIR`, `MARTA_VOICE_CONF`, and `MARTA_VOICE_BIN_DIR` override the
+targets for testing or per-user staging. `marta-voice-import status` lists
+imported files and runs `marta-voice available`.
+
+## Optional resident voice service (VX1)
+
+OmniVoice/Piper/Whisper CLIs load models per invocation. To keep a local voice
+engine warm, an **opt-in** user unit is installed but not enabled:
+
+```bash
+mkdir -p ~marta/.config/marta
+cat > ~marta/.config/marta/voice-resident.conf <<'EOF'
+MARTA_VOICE_RESIDENT_CMD=/path/to/local/voice-server --listen unix:/run/user/1000/marta-voice.sock
+EOF
+systemctl --user enable --now marta-voice-resident.service
+```
+
+The unit runs `/usr/local/bin/marta-voice-resident --serve` only when
+`~/.config/marta/voice-resident.conf` exists, with a 4 GiB `MemoryMax` guard.
+The service pre-spawns `MARTA_VOICE_RESIDENT_CMD` and keeps it warm, listening
+on `$XDG_RUNTIME_DIR/marta-voice.sock` (mode 0600; override with
+`MARTA_VOICE_SOCKET`). `marta-voice speak|transcribe` tries the resident client
+first and falls back to the cold CLI if the service is absent or fails.
+
+Engine-adapter contract (newline-delimited JSON on stdin/stdout):
+
+```json
+{"op":"speak","text":"reply text"}
+{"op":"transcribe","path":"/tmp/recording.wav"}
+{"op":"ping"}
+```
+
+The adapter replies with one JSON line per request:
+`{"ok":true,"result":"..."}` (for `transcribe`, `result` is the recognized
+text; `speak` plays audio) or `{"ok":false,"error":"..."}`. Implement the
+adapter as a small local wrapper around your installed OmniVoice/Whisper
+libraries so models load once at service start. The service itself never
+downloads models and is optional; test it with a mock adapter on a workstation.
+
+Measure memory/latency with
+`systemctl --user status marta-voice-resident.service`,
+`ps -o rss,vsz,comm -C <engine>`, and `MARTA_BENCH_VOICE=1 scripts/benchmark.sh`;
+disable the unit on low-memory machines. Real OmniVoice/VRAM measurement
+depends on the optional installed engine.
+
+## Consent-based real-voice workflow (VX4)
+
+Do not clone or train on a real person's voice without their informed,
+recorded consent. Recommended local workflow:
+
+1. Obtain explicit written consent covering purpose, storage, and deletion;
+   keep the consent record offline with the recordings.
+2. Record in a quiet place; store clips encrypted (`marta-backup`/LUKS) and
+   exclude them from images, git, and transcripts.
+3. Train/convert the local model offline; label the resulting voice clearly
+   (for example "Marta-accent local voice") and never present a generic
+   synthetic voice as her actual voice.
+4. Keep a revocation path: delete recordings/models and rebuild the voice
+   profile on request; retain only the license/consent record needed for audit.
+5. Check the engine/model licenses (OmniVoice/Wilga are non-commercial) before
+   redistribution.

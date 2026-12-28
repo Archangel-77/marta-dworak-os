@@ -58,14 +58,26 @@ mount --bind /dev /mnt/floor/dev
 mount -t proc proc /mnt/floor/proc
 mount -t sysfs sys /mnt/floor/sys
 cp /etc/resolv.conf /mnt/floor/etc/resolv.conf
+# Persistent apt download/list cache so rebuilds do not re-download GBs.
+APT_CACHE_DIR=${MARTA_APT_CACHE:-/var/cache/marta-apt}
+mkdir -p "$APT_CACHE_DIR/archives/partial" "$APT_CACHE_DIR/lists/partial" /mnt/floor/var/cache/apt/archives /mnt/floor/var/lib/apt/lists
+mount --bind "$APT_CACHE_DIR/archives" /mnt/floor/var/cache/apt/archives
+mount --bind "$APT_CACHE_DIR/lists" /mnt/floor/var/lib/apt/lists
+CHROME_CACHE=${MARTA_CHROME_CACHE:-$APT_CACHE_DIR/google-chrome-stable_current_amd64.deb}
 if [ "$APPS_MODE" != "off" ] && [ "$GUI_MODE" != "off" ]; then
   rm -f /mnt/floor/tmp/marta-chrome.deb
   if [ -n "${MARTA_CHROME_DEB:-}" ] && [ -f "${MARTA_CHROME_DEB}" ]; then
     cp "$MARTA_CHROME_DEB" /mnt/floor/tmp/marta-chrome.deb
+  elif [ -s "$CHROME_CACHE" ]; then
+    cp "$CHROME_CACHE" /mnt/floor/tmp/marta-chrome.deb
   elif command -v curl >/dev/null 2>&1; then
-    if ! curl -fsSL --max-time 240 -o /mnt/floor/tmp/marta-chrome.deb \
-        "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb"; then
-      rm -f /mnt/floor/tmp/marta-chrome.deb
+    mkdir -p "$(dirname "$CHROME_CACHE")"
+    if curl -fsSL --max-time 240 -o "$CHROME_CACHE.tmp" \
+        "https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb" \
+        && mv -f "$CHROME_CACHE.tmp" "$CHROME_CACHE"; then
+      cp "$CHROME_CACHE" /mnt/floor/tmp/marta-chrome.deb
+    else
+      rm -f "$CHROME_CACHE.tmp" /mnt/floor/tmp/marta-chrome.deb
       echo "WARN: Google Chrome download failed; floor will build without Chrome (set MARTA_CHROME_DEB for offline builds)" >&2
     fi
   else
@@ -79,37 +91,41 @@ if [ "$APPS_MODE" != "off" ] && [ "$GUI_MODE" != "off" ]; then
   fi
 fi
 chroot /mnt/floor /bin/bash -c "
+  set -e
   sed -i 's/ main\$/ main contrib non-free-firmware/' /etc/apt/sources.list 2>/dev/null || true
+  pkg_ok() { apt-cache policy \"\$1\" 2>/dev/null | grep -q 'Candidate: [^ (]'; }
   DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
   GPU_PKGS=''
   if [ \"\${MARTA_GPU_LAYER:-vulkan}\" != 'off' ]; then
     GPU_PKGS='mesa-vulkan-drivers libvulkan1 vulkan-tools'
-    for p in firmware-amd-graphics firmware-intel-graphics firmware-nvidia-gsp firmware-misc-nonfree; do
-      if apt-cache show \"\$p\" >/dev/null 2>&1; then GPU_PKGS=\"\$GPU_PKGS \$p\"; fi
+    for p in firmware-amd-graphics firmware-intel-graphics firmware-nvidia-gsp firmware-misc-nonfree \
+             intel-media-va-driver intel-media-va-driver-non-free mesa-va-drivers vainfo; do
+      if pkg_ok \"\$p\"; then GPU_PKGS=\"\$GPU_PKGS \$p\"; fi
     done
   fi
   GUI_PKGS=''
   if [ \"$GUI_MODE\" != 'off' ]; then
     for p in plasma-workspace plasma-desktop kwin-wayland sddm sddm-theme-maui kscreen systemsettings libpam-systemd libgtk-4-1 libgl1-mesa-dri libegl1 libgles2 dbus; do
-      if apt-cache show \"\$p\" >/dev/null 2>&1; then GUI_PKGS=\"\$GUI_PKGS \$p\"; fi
+      if pkg_ok \"\$p\"; then GUI_PKGS=\"\$GUI_PKGS \$p\"; fi
     done
   fi
   VOICE_PKGS=''
   if [ \"$VOICE_MODE\" = '1' ]; then
     for p in alsa-utils espeak-ng espeak-ng-data; do
-      if apt-cache show \"\$p\" >/dev/null 2>&1; then VOICE_PKGS=\"\$VOICE_PKGS \$p\"; fi
+      if pkg_ok \"\$p\"; then VOICE_PKGS=\"\$VOICE_PKGS \$p\"; fi
     done
   fi
   NET_PKGS=''
   if [ \"$NET_MODE\" != 'off' ]; then
     for p in network-manager systemd-resolved wpasupplicant wireless-regdb iproute2 iputils-ping curl ca-certificates iw rfkill dbus polkitd libpam-systemd; do
-      if apt-cache show \"\$p\" >/dev/null 2>&1; then NET_PKGS=\"\$NET_PKGS \$p\"; fi
+      if pkg_ok \"\$p\"; then NET_PKGS=\"\$NET_PKGS \$p\"; fi
     done
     if [ \"$GUI_MODE\" != 'off' ]; then
-      if apt-cache show plasma-nm >/dev/null 2>&1; then NET_PKGS=\"\$NET_PKGS plasma-nm\"; fi
+      if pkg_ok plasma-nm; then NET_PKGS=\"\$NET_PKGS plasma-nm\"; fi
     fi
-    for p in firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-mediatek firmware-misc-nonfree; do
-      if apt-cache show \"\$p\" >/dev/null 2>&1; then NET_PKGS=\"\$NET_PKGS \$p\"; fi
+    for p in firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-mediatek firmware-misc-nonfree \
+             wireguard-tools network-manager-openvpn network-manager-openconnect network-manager-vpnc; do
+      if pkg_ok \"\$p\"; then NET_PKGS=\"\$NET_PKGS \$p\"; fi
     done
   fi
   APP_PKGS=''
@@ -118,7 +134,7 @@ chroot /mnt/floor /bin/bash -c "
              libreoffice libreoffice-kf6 libreoffice-style-breeze libreoffice-l10n-pl \
              hyphen-pl fonts-liberation fonts-crosextra-carlito fonts-crosextra-caladea \
              fonts-noto-core fonts-dejavu; do
-      if apt-cache show \"\$p\" >/dev/null 2>&1; then APP_PKGS=\"\$APP_PKGS \$p\"; fi
+      if pkg_ok \"\$p\"; then APP_PKGS=\"\$APP_PKGS \$p\"; fi
     done
   fi
   EXTRA_DESKTOP_PKGS=''
@@ -131,12 +147,13 @@ chroot /mnt/floor /bin/bash -c "
                dolphin konsole kate okular gwenview ark kcalc kde-spectacle \
                xdg-desktop-portal-kde kio-extras kde-cli-tools udisks2 exfatprogs \
                ntfs-3g gparted partitionmanager plasma-discover packagekit \
-               keepassxc orca; do
-        if apt-cache show \"\$p\" >/dev/null 2>&1; then EXTRA_DESKTOP_PKGS=\"\$EXTRA_DESKTOP_PKGS \$p\"; fi
+               keepassxc orca kdeconnect sane-utils simple-scan sane-airscan; do
+        if pkg_ok \"\$p\"; then EXTRA_DESKTOP_PKGS=\"\$EXTRA_DESKTOP_PKGS \$p\"; fi
       done
     fi
-    for p in nftables unattended-upgrades restic fwupd intel-microcode amd64-microcode locales; do
-      if apt-cache show \"\$p\" >/dev/null 2>&1; then EXTRA_SYSTEM_PKGS=\"\$EXTRA_SYSTEM_PKGS \$p\"; fi
+    for p in nftables unattended-upgrades restic fwupd intel-microcode amd64-microcode locales \
+             power-profiles-daemon apparmor apparmor-profiles usbguard pciutils; do
+      if pkg_ok \"\$p\"; then EXTRA_SYSTEM_PKGS=\"\$EXTRA_SYSTEM_PKGS \$p\"; fi
     done
   fi
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs \$GPU_PKGS >/dev/null
@@ -188,7 +205,11 @@ chroot /mnt/floor /bin/bash -c "
   printf 'tpm_tis\ntpm_crb\ndm_crypt\n' > /etc/modules-load.d/marta-tpm.conf
   update-initramfs -c -k $KVER
   sed -i 's/^root:\*:/root::/' /etc/shadow
+  rm -f /etc/systemd/system/multi-user.target.wants/usbguard.service /etc/systemd/system/multi-user.target.wants/usbguard-dbus.service /etc/systemd/system/basic.target.wants/usbguard.service
+  ln -sf /dev/null /etc/systemd/system/usbguard.service
 "
+umount /mnt/floor/var/cache/apt/archives
+umount /mnt/floor/var/lib/apt/lists
 rm -rf /mnt/floor/var/lib/apt/lists/* /mnt/floor/var/cache/apt/* /mnt/floor/etc/resolv.conf
 if [ "$NET_MODE" != "off" ]; then
   mkdir -p /mnt/floor/etc/NetworkManager/conf.d /mnt/floor/etc/systemd/system/multi-user.target.wants
@@ -221,7 +242,7 @@ if [ "$EXTRAS_MODE" != "off" ]; then
       fi
     done
   fi
-  for u in bluetooth.service cups.service nftables.service upower.service thermald.service fwupd.service; do
+  for u in bluetooth.service cups.service nftables.service upower.service thermald.service fwupd.service power-profiles-daemon.service apparmor.service; do
     if [ -f "/mnt/floor/usr/lib/systemd/system/$u" ]; then
       ln -sf "/usr/lib/systemd/system/$u" "/mnt/floor/etc/systemd/system/multi-user.target.wants/$u"
     fi
@@ -253,8 +274,12 @@ table inet marta_filter {
         type filter hook output priority 0; policy accept;
     }
 }
+
+include "/etc/nftables.d/*.nft"
 EOF
-  chmod 644 /mnt/floor/etc/nftables.conf
+  mkdir -p /mnt/floor/etc/nftables.d
+  printf '# Optional firewall profiles (e.g. marta-firewall-kdeconnect).\n' > /mnt/floor/etc/nftables.d/kdeconnect.nft
+  chmod 644 /mnt/floor/etc/nftables.conf /mnt/floor/etc/nftables.d/kdeconnect.nft
   cat > /mnt/floor/etc/apt/apt.conf.d/20auto-upgrades <<'EOF'
 APT::Periodic::Update-Package-Lists "1";
 APT::Periodic::Download-Upgradeable-Packages "1";
@@ -267,6 +292,28 @@ EOF
 # MARTA_BACKUP_PASSWORD_FILE=/root/.config/marta/restic-password
 EOF
   chmod 600 /mnt/floor/etc/marta/backup.conf
+  cat > /mnt/floor/etc/systemd/system/marta-backup.service <<'EOF'
+[Unit]
+Description=Marta local restic backup (home + state)
+ConditionPathExists=/etc/marta/backup.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/marta-backup run
+EOF
+  cat > /mnt/floor/etc/systemd/system/marta-backup.timer <<'EOF'
+[Unit]
+Description=Daily Marta backup timer
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=30m
+Persistent=true
+Unit=marta-backup.service
+
+[Install]
+WantedBy=timers.target
+EOF
 fi
 # Recovery shell (I2): serial ttyS0 stays a stock passwordless root login.
 # The default GUI build replaces the tty1 console with SDDM/Plasma; the
@@ -338,6 +385,34 @@ fi
 if [ -f "$REPO_DIR/scripts/marta-backup" ]; then
   install -m 755 "$REPO_DIR/scripts/marta-backup" /mnt/floor/usr/local/bin/marta-backup
 fi
+if [ -f "$REPO_DIR/scripts/marta-reset" ]; then
+  install -m 755 "$REPO_DIR/scripts/marta-reset" /mnt/floor/usr/local/bin/marta-reset
+fi
+if [ -f "$REPO_DIR/scripts/marta-verify-release" ]; then
+  install -m 755 "$REPO_DIR/scripts/marta-verify-release" /mnt/floor/usr/local/bin/marta-verify-release
+fi
+for s in marta-screenlock marta-privacy marta-gpu marta-firewall-kdeconnect marta-voice-import marta-sb; do
+  if [ -f "$REPO_DIR/scripts/$s" ]; then
+    install -m 755 "$REPO_DIR/scripts/$s" "/mnt/floor/usr/local/bin/$s"
+  fi
+done
+mkdir -p /mnt/floor/usr/lib/systemd/user
+cat > /mnt/floor/usr/lib/systemd/user/marta-voice-resident.service <<'EOF'
+[Unit]
+Description=Optional resident Marta local voice service
+ConditionPathExists=%h/.config/marta/voice-resident.conf
+
+[Service]
+Type=simple
+EnvironmentFile=%h/.config/marta/voice-resident.conf
+ExecStart=/usr/local/bin/marta-voice-resident --serve
+Restart=on-failure
+RestartSec=2
+MemoryMax=4G
+
+[Install]
+WantedBy=default.target
+EOF
 if [ "$VOICE_MODE" = "1" ]; then
   install -d -m 755 /mnt/floor/etc/marta /mnt/floor/usr/local/share/marta/voice
   : > /mnt/floor/etc/marta/voice.conf
@@ -390,14 +465,30 @@ if [ "$VOICE_MODE" = "1" ]; then
   done
   chmod 644 /mnt/floor/etc/marta/voice.conf
 fi
+CARGO_BIN=""
 if command -v cargo >/dev/null 2>&1; then
+  CARGO_BIN=$(command -v cargo)
+elif [ -x /root/.cargo/bin/cargo ]; then
+  CARGO_BIN=/root/.cargo/bin/cargo
+elif [ -x "$HOME/.cargo/bin/cargo" ]; then
+  CARGO_BIN="$HOME/.cargo/bin/cargo"
+fi
+if [ -n "$CARGO_BIN" ]; then
   # Always rebuild so image includes the current CLI/daemon/doctor/watchdog.
-  (cd "$REPO_DIR/tx" && cargo build --release >/dev/null 2>&1) || true
+  if ! (cd "$REPO_DIR/tx" && "$CARGO_BIN" build --release); then
+    echo "build-floor: cargo build --release failed" >&2
+    exit 1
+  fi
+else
+  echo "build-floor: cargo not found; using existing release binaries" >&2
 fi
 if [ -x "$REPO_DIR/tx/target/release/marta" ]; then
   mkdir -p /mnt/floor/var/lib/marta
   install -m755 "$REPO_DIR/tx/target/release/marta" /mnt/floor/usr/local/bin/marta
   install -m755 "$REPO_DIR/tx/target/release/daemon" /mnt/floor/usr/local/bin/marta-daemon
+  if [ -x "$REPO_DIR/tx/target/release/voice-resident" ]; then
+    install -m755 "$REPO_DIR/tx/target/release/voice-resident" /mnt/floor/usr/local/bin/marta-voice-resident
+  fi
   if [ -x /usr/local/bin/ollama ]; then
     install -m755 /usr/local/bin/ollama /mnt/floor/usr/local/bin/ollama
     if [ -d /usr/local/lib/ollama ]; then
@@ -556,7 +647,7 @@ ProtectKernelTunables=true
 ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 ReadWritePaths=/var/lib/marta /run /root/.ollama
 
 [Install]
@@ -612,12 +703,32 @@ rm -f "$FLOOR"/boot/initrd.img-*
 cp "/mnt/floor/boot/initrd.img-$KVER" "$FLOOR/boot/"
 
 # 4c. Bootloader: GRUB for BIOS (i386-pc) and UEFI (x86_64-efi).
-mkdir -p /mnt/floor/boot/grub
+mkdir -p /mnt/floor/boot/grub/themes/marta
+if [ -f "$REPO_DIR/branding/grub-theme/theme.txt" ]; then
+  install -m 644 "$REPO_DIR/branding/grub-theme/theme.txt" /mnt/floor/boot/grub/themes/marta/theme.txt
+  install -m 644 "$REPO_DIR/branding/marta-wallpaper.png" /mnt/floor/boot/grub/themes/marta/background.png
+  if [ -f /usr/share/grub/unicode.pf2 ]; then
+    install -m 644 /usr/share/grub/unicode.pf2 /mnt/floor/boot/grub/themes/marta/unicode.pf2
+  fi
+fi
 cat > /mnt/floor/boot/grub/grub.cfg <<EOF
+insmod all_video
+insmod gfxterm
+set gfxmode=auto
+set color_normal=white/black
+set menu_color_normal=white/black
+set menu_color_highlight=white/#931522
+if terminal_output gfxterm; then
+  if [ -f /boot/grub/themes/marta/theme.txt ]; then
+    set theme=/boot/grub/themes/marta/theme.txt
+  fi
+else
+  terminal_output console
+fi
 set default=0
-set timeout=1
+set timeout=2
+search --no-floppy --fs-uuid --set=root $ROOT_UUID
 menuentry "Marta Dworak" {
-  search --no-floppy --fs-uuid --set=root $ROOT_UUID
   linux /boot/vmlinuz root=UUID=$ROOT_UUID rw console=ttyS0,115200n8 console=tty0
   initrd /boot/initrd.img-$KVER
 }
@@ -656,9 +767,14 @@ else
   BOOT_TIMEOUT=240
 fi
 if [ "${MARTA_QEMU_TCG:-0}" = "1" ]; then BOOT_TIMEOUT=240; fi
+# Boot a throwaway overlay so guest writes never modify/corrupt the floor image.
+BOOT_OVERLAY=/tmp/marta-floor-boot.qcow2
+rm -f "$BOOT_OVERLAY"
+qemu-img create -q -f qcow2 -b "$IMG" -F raw "$BOOT_OVERLAY"
 timeout "$BOOT_TIMEOUT" qemu-system-x86_64 $KVM \
-  -drive file="$IMG",if=virtio,format=raw \
+  -drive file="$BOOT_OVERLAY",if=virtio,format=qcow2 \
   -boot c -nographic -no-reboot -m 2G -smp 4 > /tmp/marta-floor-boot.log 2>&1 || true
+rm -f "$BOOT_OVERLAY"
 if grep -aq "Genesis login:" /tmp/marta-floor-boot.log; then
   echo "FLOOR BUILT — serial login prompt verified"
 else

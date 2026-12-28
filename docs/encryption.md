@@ -74,3 +74,29 @@ bundled model is local and the ollama endpoint binds to loopback. Verify a
 release with `sha256sum -c SHA256SUMS` (and optional GPG signature) before
 flashing. This document is the accepted opt-in path until automated LUKS
 integration is implemented (tracked under roadmap 5.4).
+
+## Root/home full-disk encryption design (SEC1 — design stage)
+
+Automated root encryption is **not yet enabled by the installer**; the current
+implemented path remains TPM-bound `/var/lib/marta` state encryption above.
+The design for extending it to root/home is:
+
+1. **Partitioning:** ESP/boot remains unencrypted (GRUB + kernel/initrd);
+   replace the ext2 root with a LUKS2 container (argon2id) formatted ext4,
+   holding the floor and `/home/marta`. The installer's raw 8 GiB image path
+   must gain a LUKS creation step before copying the rootfs.
+2. **Unlock:** `cryptsetup-initramfs` in the initrd asks for a passphrase or
+   unseals a TPM2 key (PCR 7/systemd-cryptsetup, matching the existing
+   `marta-state` model); `/etc/crypttab` maps `marta-root`.
+3. **Recovery keys:** enroll TPM2 PCR-bound keyslot **plus** a recovery
+   passphrase keyslot (and optionally a printed/offline key file). Recovery
+   must work from the serial console and from the installer rescue shell.
+4. **Installer UX:** the guided installer should offer "encrypt disk
+   (recommended)" vs "plain", confirm with an explicit passphrase, and never
+   write the passphrase/model data into the image. `marta-reset` and
+   `marta-backup` keep working once the root is unlocked.
+5. **Validation gate:** test encrypt → reboot → TPM auto-unlock, wrong-TPM
+   fallback to recovery passphrase, and full reinstall/recovery in QEMU with
+   swtpm before enabling by default. Until then, use the manual whole-disk LUKS
+   procedure above for full-disk protection and the tested TPM state encryption
+   for journal protection.

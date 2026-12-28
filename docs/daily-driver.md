@@ -103,6 +103,16 @@ bound to `127.0.0.1:11434`.
   updates modify the running floor; the A/B slot mechanism rolls back floor
   images, not individual apt transactions.
 
+Check update status with:
+
+```bash
+marta update status    # unattended-upgrades state + upgradable package count
+marta upgrade --status  # A/B floor slot state
+```
+
+`/var/lib/marta` state is never modified by either upgrade path, and
+`unattended-upgrades` only touches apt packages.
+
 ### Backup — restic
 
 `restic` is installed and wrapped by `marta-backup`. Configure
@@ -122,10 +132,35 @@ sudo marta-backup init
 sudo marta-backup run          # backs up /home/marta and /var/lib/marta
 sudo marta-backup snapshots
 sudo marta-backup restore <snapshot> /path/to/restore
+sudo marta-backup enable-timer   # daily marta-backup.timer (after configuring repo)
+sudo marta-backup disable-timer
 ```
 
 The backup repository should be on a separate local disk or removable medium;
-restic encrypts snapshots with the configured password.
+restic encrypts snapshots with the configured password. `marta-backup.timer`
+is installed but only enabled when you run `marta-backup enable-timer` after
+configuring the repository and password file. `marta-backup status` reports
+whether the timer is active.
+
+### Reset, recovery, and release verification
+
+```bash
+sudo marta-reset --state-only --yes  # move /var/lib/marta aside; /home/marta preserved
+marta-reset --recovery               # print factory reinstall / rescue steps
+marta-verify-release <release-dir>   # verify SHA256SUMS + optional GPG signatures
+```
+
+`marta-reset --state-only --yes` renames `/var/lib/marta` to
+`/var/lib/marta.reset-TIMESTAMP` and creates a clean state directory; it does
+not touch `/home/marta` or the booted floor. Full factory reset is a floor
+reinstall from the Marta ISO/USB; back up your home/state first with
+`marta-backup run` and restore afterward. Serial rescue remains on ttyS0.
+
+Release directories contain `SHA256SUMS` and `manifest.json` (version, channel,
+rollback policy, artifact hashes). Set `MARTA_RELEASE_CHANNEL` (`stable`,
+`beta`, `nightly`) and `MARTA_GPG_KEY` when building a release to produce
+detached `.asc` signatures; offline updates are verified with
+`marta-verify-release` and applied through `marta upgrade <iso>`.
 
 ## Firmware and CPU errata
 
@@ -153,11 +188,44 @@ restic encrypts snapshots with the configured password.
 ## Verification status
 
 Source wiring is complete in `build-floor.sh`, `marta firewall status`,
-`scripts/marta-backup`, `scripts/marta-help`, and docs. After rebuilding,
-`check-os.sh` passes **48/48** checks including nftables/CUPS/UPower/fwupd
-services, loaded `marta_filter` ruleset, `marta-backup`, offline help, GUI
-process, and installed app binaries (Thunderbird, Chrome, Haruna, LibreOffice,
-Dolphin, Konsole, Kate, Okular, Gwenview, Spectacle, Ark, KCalc, KeePassXC,
-Orca). Physical/interactive validation (audio/mic, Bluetooth, printing,
-suspend, app sign-in/playback, Polish UI) remains tracked as **A5/L5/C1/C2**
-in [todo.md](../todo.md).
+`scripts/marta-backup`, `scripts/marta-help`, and docs. The signed Secure Boot
+(SecureBoot) final build passes **66/66** checks in the prompt-driven
+`check-os.sh` (BIOS + UEFI), including services, networking, firewall action,
+new helpers/extensions (`marta-sb`, `marta-gpu`, KDE Connect, SANE, WireGuard,
+power-profiles, AppArmor, USBGuard), GRUB theme, MIME defaults, language
+actions, doctor, and watchdog rollback. The signed floor and installer ISO were
+also booted under OVMF Secure Boot with `Secure Boot is enabled`/kernel lockdown
+confirmed. Physical/interactive validation (audio/mic, Bluetooth, printing,
+suspend, app sign-in/playback, Polish UI, MOK/db enrollment) remains tracked as
+**A5/L5/C1/C2/SEC4** in [todo.md](../todo.md).
+
+## Power profiles and laptop helpers
+
+`power-profiles-daemon` is installed and enabled when its unit exists;
+PowerDevil exposes performance/balanced/power-saver profiles in Plasma. Use
+`powerprofilesctl status` / `powerprofilesctl set balanced` to inspect or change
+profiles. Suspend/resume, brightness keys, battery thresholds, and thermal
+behavior must be validated on physical laptops (C1/1.1).
+
+## KDE Connect, scanners, and privacy hardening
+
+- **KDE Connect:** `kdeconnect` is installed. Default-deny firewall blocks LAN
+  discovery; enable only on trusted networks with
+  `sudo marta-firewall-kdeconnect on` (`status`/`off` available). Confirm
+  pairing on both devices.
+- **Scanners:** `sane-utils`, `simple-scan`, and `sane-airscan` are installed.
+  Check devices with `scanimage -L`, scan with **Simple Scan**, and verify
+  local/network scanners alongside CUPS printing on physical hardware (C1).
+- **AppArmor:** `apparmor`, `apparmor-profiles`, and `apparmor.service` are
+  installed/enabled when available; inspect `aa-status`.
+- **USBGuard:** installed but **masked/not enabled by default** to avoid locking
+  out keyboards/storage before a policy exists. Generate a policy for known
+  devices (`usbguard generate-policy > /etc/usbguard/rules.conf`), test
+  carefully, then `systemctl unmask usbguard.service && systemctl enable --now
+  usbguard.service`.
+- **Privacy helpers:** `marta-screenlock on|off|status` toggles optional Plasma
+  screen lock (off for kiosk default); `marta-privacy dns-tls on|off|status`
+  toggles opportunistic DNS-over-TLS; `marta-gpu status|nvidia-plan` provides
+  GPU/NVIDIA guidance; `marta-voice-import` imports local voice models/binaries
+  offline. See [network.md](network.md), [voice.md](voice.md),
+  [encryption.md](encryption.md), and [release-signing.md](release-signing.md).

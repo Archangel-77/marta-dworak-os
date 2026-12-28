@@ -28,10 +28,11 @@ mkdir -p "$WORK/boot" "$WORK/marta"
 xorriso -osirrox on -indev "$ISO" -extract /boot/vmlinuz "$WORK/boot/vmlinuz" >/dev/null 2>&1
 xorriso -osirrox on -indev "$ISO" -extract /boot/initrd-inst.img "$WORK/boot/initrd-inst.img" >/dev/null 2>&1
 xorriso -osirrox on -indev "$ISO" -extract /marta/floor.raw.gz "$WORK/marta/floor.raw.gz" >/dev/null 2>&1
+xorriso -osirrox on -indev "$ISO" -extract /boot/grub/themes "$WORK/boot/grub/themes" >/dev/null 2>&1 || true
 xorriso -osirrox on -indev "$ISO" -extract /EFI "$WORK/EFI" >/dev/null 2>&1 || true
 [ -s "$WORK/boot/vmlinuz" ] && [ -s "$WORK/boot/initrd-inst.img" ] && [ -s "$WORK/marta/floor.raw.gz" ] || { echo "ISO lacks /boot or /marta payload"; exit 1; }
 
-NEED_KB=$(du -sk "$WORK/boot" "$WORK/marta" | awk '{s+=$1} END {print s}')
+NEED_KB=$(du -sk "$WORK/boot" "$WORK/marta" "$WORK/EFI" 2>/dev/null | awk '{s+=$1} END {print s}')
 ESP_MB=$(( (NEED_KB + 1023) / 1024 + 128 ))
 TOTAL_MB=$(( ESP_MB + 8 ))
 
@@ -65,10 +66,25 @@ cp "$WORK/boot/vmlinuz" "$MNT/boot/vmlinuz"
 cp "$WORK/boot/initrd-inst.img" "$MNT/boot/initrd-inst.img"
 cp "$WORK/marta/floor.raw.gz" "$MNT/marta/floor.raw.gz"
 sha256sum "$MNT/marta/floor.raw.gz" | awk '{print $1}' > "$MNT/marta/floor.raw.sha256"
+mkdir -p "$MNT/boot/grub/themes/marta"
+for f in theme.txt background.png unicode.pf2; do
+  [ -f "$WORK/boot/grub/themes/marta/$f" ] && cp "$WORK/boot/grub/themes/marta/$f" "$MNT/boot/grub/themes/marta/$f"
+done
 cat > "$MNT/boot/grub/grub.cfg" <<'EOF'
+insmod all_video
+insmod gfxterm
+set gfxmode=auto
+set color_normal=white/black
+set menu_color_normal=white/black
+set menu_color_highlight=white/#931522
+if terminal_output gfxterm; then
+  if [ -f /boot/grub/themes/marta/theme.txt ]; then set theme=/boot/grub/themes/marta/theme.txt; fi
+else
+  terminal_output console
+fi
 set default=0
 set timeout=3
-menuentry "Marta Dworak — install to disk" {
+menuentry "Marta Dworak — guided install to disk (erases selected disk)" {
   linux /boot/vmlinuz rw console=ttyS0 console=tty1 panic=-1
   initrd /boot/initrd-inst.img
 }

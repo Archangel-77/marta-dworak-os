@@ -33,8 +33,17 @@ jobs:
         run: |
           VERSION="${{ inputs.version || github.ref_name }}"
           OUT="dist/$VERSION"
+          shopt -s nullglob
+          EXTRA=("$OUT"/*.asc)
+          shopt -u nullglob
           gh release create "$VERSION" \
             "$OUT/marta.iso" "$OUT/marta-usb.img" "$OUT/SHA256SUMS" \
+            "$OUT/manifest.json" "$OUT/SBOM.json" "$OUT/THIRD_PARTY.md" \
             "$OUT/CHANGELOG.md" "$OUT/RELEASE_NOTES.md" \
+            "${EXTRA[@]}" \
             --title "Marta Dworak OS $VERSION" \
             --notes-file "$OUT/RELEASE_NOTES.md"
+      - name: Verify release directory
+        run: |
+          VERSION="${{ inputs.version || github.ref_name }}"
+          ./scripts/marta-verify-release "dist/$VERSION"

@@ -1,41 +1,81 @@
 #!/usr/bin/env bash
-# build-floor-machine.sh â€” per-machine floor image, tuned to one board.
-# Use for ARM64 / RISC-V, or any x86-64 box whose controllers the generic
-# image does not cover. ARCH selects the debootstrap arch and kernel package.
-#
-#   ARCH=arm64  ./build-floor-machine.sh
-#   ARCH=riscv  ./build-floor-machine.sh
-#   ARCH=amd64  ./build-floor-machine.sh   (same as build-floor.sh, board-tuned)
+# build-floor-machine.sh — per-machine floor image for amd64, arm64, or riscv64.
+# Cross builds need qemu-user-static + binfmt_misc and a Debian trixie host with
+# debootstrap. Output: /opt/marta/floor-<arch>.raw (override with MARTA_IMG).
 set -euo pipefail
 
-ARCH=${ARCH:-amd64}
-FLOOR=/opt/marta/floor-$ARCH
-IMG=/opt/marta/floor-$ARCH.raw
-KERNEL_ARCH=$([ "$ARCH" = amd64 ] && echo amd64 || echo "$ARCH")
-GRUB_PKGS=""
-EFI_TARGET=""
-case "$ARCH" in
-  amd64) GRUB_PKGS="grub-pc-bin grub-efi-amd64-bin"; EFI_TARGET="x86_64-efi" ;;
-  arm64) GRUB_PKGS="grub-efi-arm64-bin"; EFI_TARGET="arm64-efi" ;;
-  riscv|riscv64) GRUB_PKGS="grub-efi-riscv64-bin"; EFI_TARGET="riscv64-efi" ;;
+ARCH_IN=${ARCH:-amd64}
+case "$ARCH_IN" in
+  amd64|x86_64)
+    ARCH=amd64; DEB_ARCH=amd64
+    QEMU_BIN=qemu-system-x86_64; QEMU_MACHINE=""
+    EFI_TARGET=""; QEMU_USER=""; BINFMT=""; KPKG="linux-image-amd64"
+    ;;
+  arm64|aarch64)
+    ARCH=arm64; DEB_ARCH=arm64
+    QEMU_BIN=qemu-system-aarch64; QEMU_MACHINE="-M virt -cpu cortex-a72"
+    EFI_TARGET="arm64-efi"; QEMU_USER=qemu-aarch64-static; BINFMT=qemu-aarch64
+    KPKG="linux-image-arm64"
+    ;;
+  riscv64|riscv)
+    ARCH=riscv64; DEB_ARCH=riscv64
+    QEMU_BIN=qemu-system-riscv64; QEMU_MACHINE="-M virt"
+    EFI_TARGET="riscv64-efi"; QEMU_USER=qemu-riscv64-static; BINFMT=qemu-riscv64
+    KPKG="linux-image-riscv64"
+    ;;
+  *)
+    echo "build-floor-machine: unsupported ARCH=$ARCH_IN (use amd64|arm64|riscv64)" >&2
+    exit 2
+    ;;
 esac
 
-# 1. Rootfs for this arch
-if [ ! -d "$FLOOR/etc" ]; then
+FLOOR=${MARTA_FLOOR:-/opt/marta/floor-$ARCH}
+IMG=${MARTA_IMG:-/opt/marta/floor-$ARCH.raw}
+
+if [ "$ARCH" != "amd64" ]; then
+  command -v "$QEMU_USER" >/dev/null 2>&1 || { echo "cross build needs $QEMU_USER (install qemu-user-static)" >&2; exit 1; }
+  [ -e "/proc/sys/fs/binfmt_misc/$BINFMT" ] || { echo "binfmt_misc '$BINFMT' not registered (run: update-binfmts --enable $BINFMT)" >&2; exit 1; }
+  if [ ! -d "$FLOOR/etc" ]; then
+    mkdir -p "$FLOOR"
+    debootstrap --variant=minbase --arch="$DEB_ARCH" --foreign "$DEB_ARCH" "$FLOOR" http://deb.debian.org/debian
+    install -m 755 "$(command -v "$QEMU_USER")" "$FLOOR/usr/bin/$QEMU_USER"
+    chroot "$FLOOR" "/debootstrap/debootstrap" --second-stage
+  fi
+elif [ ! -d "$FLOOR/etc" ]; then
   mkdir -p "$FLOOR"
-  debootstrap --variant=minbase --arch="$ARCH" trixie "$FLOOR" http://deb.debian.org/debian
+  debootstrap --variant=minbase trixie "$FLOOR" http://deb.debian.org/debian
 fi
 
-# 2. Kernel + modules for this arch
-apt-get install -y -qq linux-image-$ARCH initramfs-tools kmod $GRUB_PKGS grub2-common dosfstools >/dev/null
-KVER=${KVER:-$(ls /lib/modules/ | grep -E "deb13-$KERNEL_ARCH\$" | sort -V | tail -1)}
-cp "/boot/vmlinuz-$KVER" "$FLOOR/boot/vmlinuz"
-cp "/boot/config-$KVER" "$FLOOR/boot/config-$KVER"
-mkdir -p "$FLOOR/lib/modules"
-cp -a "/lib/modules/$KVER" "$FLOOR/lib/modules/"
-echo "$KVER" > "$FLOOR/boot/kver"
+# Install systemd/kernel/initramfs inside the target rootfs.
+mount --bind /dev "$FLOOR/dev"
+mount -t proc proc "$FLOOR/proc"
+mount -t sysfs sys "$FLOOR/sys"
+cp /etc/resolv.conf "$FLOOR/etc/resolv.conf"
+cleanup_pre() {
+  umount "$FLOOR/sys" 2>/dev/null || true
+  umount "$FLOOR/proc" 2>/dev/null || true
+  umount "$FLOOR/dev" 2>/dev/null || true
+  rm -f "$FLOOR/etc/resolv.conf"
+}
+trap cleanup_pre EXIT
+chroot "$FLOOR" /bin/bash -c "
+  set -e
+  sed -i 's/ main\$/ main contrib non-free-firmware/' /etc/apt/sources.list 2>/dev/null || true
+  DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod e2fsprogs dosfstools $KPKG >/dev/null
+  ln -sf /lib/systemd/systemd /sbin/init
+  printf 'ext2\\nahci\\nnvme\\nsd_mod\\nusb_storage\\nvirtio_blk\\nvirtio_pci\\n' > /etc/initramfs-tools/modules
+  KVER=\$(ls /boot/vmlinuz-* 2>/dev/null | head -1 | sed 's#.*/vmlinuz-##')
+  [ -n \"\$KVER\" ] || { echo 'no target kernel installed for $KPKG' >&2; exit 1; }
+  update-initramfs -c -k \"\$KVER\"
+  sed -i 's/^root:\\*:/root::/' /etc/shadow
+  echo \"\$KVER\" > /boot/kver
+"
+KVER=$(cat "$FLOOR/boot/kver")
+cleanup_pre
+trap - EXIT
 
-# 3. Image: GPT (BIOS boot + EFI System + ext2 root), bootable on bare metal
+# Build raw image and copy the target rootfs without host kernel leakage.
 rm -f "$IMG"
 truncate -s 8G "$IMG"
 sfdisk --quiet "$IMG" <<'EOF'
@@ -53,63 +93,46 @@ ROOT_UUID=$(blkid -s UUID -o value "$ROOT_DEV")
 mkdir -p /mnt/floor /mnt/floor-esp
 mount "$ROOT_DEV" /mnt/floor
 mount "$ESP_DEV" /mnt/floor-esp
+cleanup_img() {
+  umount /mnt/floor-esp 2>/dev/null || true
+  umount /mnt/floor 2>/dev/null || true
+  [ -n "${LOOP:-}" ] && losetup -d "$LOOP" 2>/dev/null || true
+}
+trap cleanup_img EXIT
 cp -a "$FLOOR/." /mnt/floor/
 
-# 4. Init + recovery + board drivers
-mount --bind /dev /mnt/floor/dev
-mount -t proc proc /mnt/floor/proc
-mount -t sysfs sys /mnt/floor/sys
-cp /etc/resolv.conf /mnt/floor/etc/resolv.conf
-chroot /mnt/floor /bin/bash -c "
-  DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod >/dev/null
-  ln -sf /lib/systemd/systemd /sbin/init
-  printf 'ext2\nahci\nnvme\nsd_mod\nusb_storage\n' > /etc/initramfs-tools/modules
-  update-initramfs -c -k $KVER
-  sed -i 's/^root:\*:/root::/' /etc/shadow
-"
-# Recovery shell (I2): stock getty@tty1 and serial-getty@ttyS0 are passwordless
-# because root's password is empty. Do not add competing gettys on those ttys.
-rm -rf /mnt/floor/var/lib/apt/lists/* /mnt/floor/var/cache/apt/* /mnt/floor/etc/resolv.conf
-rm -f "$FLOOR"/boot/initrd.img-*
-cp "/mnt/floor/boot/initrd.img-$KVER" "$FLOOR/boot/"
 mkdir -p /mnt/floor/boot/grub
 cat > /mnt/floor/boot/grub/grub.cfg <<EOF
 set default=0
-set timeout=1
+set timeout=2
 menuentry "Marta Dworak" {
   search --no-floppy --fs-uuid --set=root $ROOT_UUID
   linux /boot/vmlinuz root=UUID=$ROOT_UUID rw console=ttyS0,115200n8 console=tty0
   initrd /boot/initrd.img-$KVER
 }
 EOF
-if [ "$ARCH" = amd64 ]; then
-  grub-install --target=i386-pc \
-    --boot-directory=/mnt/floor/boot \
-    --modules="part_gpt ext2 search search_fs_uuid linux normal configfile echo" \
-    "$LOOP"
-fi
-if [ -n "$EFI_TARGET" ] && [ -d "/usr/lib/grub/$EFI_TARGET" ]; then
-  grub-install --target="$EFI_TARGET" \
-    --efi-directory=/mnt/floor-esp \
-    --boot-directory=/mnt/floor/boot \
-    --removable --no-nvram \
-    --modules="part_gpt fat ext2 search search_fs_uuid linux normal configfile echo"
-  mkdir -p /mnt/floor-esp/EFI/BOOT
-  cp /mnt/floor/boot/grub/grub.cfg /mnt/floor-esp/EFI/BOOT/grub.cfg
-fi
-umount /mnt/floor/sys /mnt/floor/proc /mnt/floor/dev
-umount /mnt/floor-esp
-sync
-umount /mnt/floor
-losetup -d "$LOOP"
-sync
 
-case "$ARCH" in
-  amd64) QEMU_BIN=qemu-system-x86_64 ;;
-  arm64) QEMU_BIN=qemu-system-aarch64 ;;
-  riscv|riscv64) QEMU_BIN=qemu-system-riscv64 ;;
-  *) QEMU_BIN=qemu-system-$ARCH ;;
-esac
-echo "FLOOR-$ARCH BUILT at $IMG"
-echo "Boot with: $QEMU_BIN -drive file=$IMG,if=virtio,format=raw -boot c -nographic -m 2G -smp 4"
+if [ "$ARCH" = "amd64" ]; then
+  apt-get install -y -qq grub-pc-bin grub-efi-amd64-bin grub2-common >/dev/null
+  grub-install --target=i386-pc --boot-directory=/mnt/floor/boot \
+    --modules="part_gpt ext2 search search_fs_uuid linux normal configfile echo" "$LOOP"
+fi
+if [ -n "$EFI_TARGET" ]; then
+  if [ ! -d "/usr/lib/grub/$EFI_TARGET" ]; then
+    apt-get install -y -qq "grub-efi-$ARCH-bin" >/dev/null 2>&1 || true
+  fi
+  if [ -d "/usr/lib/grub/$EFI_TARGET" ]; then
+    grub-install --target="$EFI_TARGET" --efi-directory=/mnt/floor-esp \
+      --boot-directory=/mnt/floor/boot --removable --no-nvram \
+      --modules="part_gpt fat ext2 search search_fs_uuid linux normal configfile echo"
+    mkdir -p /mnt/floor-esp/EFI/BOOT
+    cp /mnt/floor/boot/grub/grub.cfg /mnt/floor-esp/EFI/BOOT/grub.cfg
+  else
+    echo "WARN: GRUB target $EFI_TARGET not installed on host; floor built without EFI bootloader" >&2
+  fi
+fi
+sync
+cleanup_img
+trap - EXIT
+echo "FLOOR-$ARCH BUILT at $IMG (kernel $KVER)"
+echo "Boot with: $QEMU_BIN $QEMU_MACHINE -drive file=$IMG,if=virtio,format=raw -boot c -nographic -m 2G -smp 2"

@@ -15,6 +15,7 @@ use std::io::Write;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
+pub mod actions;
 pub mod gate;
 pub mod ipc;
 pub mod journal;

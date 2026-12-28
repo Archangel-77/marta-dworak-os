@@ -1,0 +1,64 @@
+#!/bin/sh
+# Optional privacy screen-lock toggle for Marta's Plasma session.
+# Default kiosk autologin behaviour stays unchanged unless enabled.
+set -eu
+
+usage() {
+  echo "usage: marta-screenlock status | on [timeout-seconds] | off"
+}
+
+CONF=${MARTA_SCREENLOCK_CONF:-}
+if [ -z "$CONF" ]; then
+  if [ "$(id -u)" -eq 0 ] && id marta >/dev/null 2>&1; then
+    HOME_DIR=/home/marta
+  else
+    HOME_DIR=${HOME:-/home/marta}
+  fi
+  CONF="$HOME_DIR/.config/kscreenlockerrc"
+fi
+
+write_conf() {
+  autolock=$1
+  on_resume=$2
+  timeout=$3
+  mkdir -p "$(dirname "$CONF")"
+  cat > "$CONF" <<EOF
+[Daemon]
+Autolock=$autolock
+LockOnResume=$on_resume
+Timeout=$timeout
+EOF
+  if [ "$(id -u)" -eq 0 ] && id marta >/dev/null 2>&1; then
+    chown marta:marta "$CONF" 2>/dev/null || true
+    chown marta:marta "$(dirname "$CONF")" 2>/dev/null || true
+  fi
+}
+
+cmd=${1:-status}
+case "$cmd" in
+  help|-h|--help|usage)
+    usage
+    ;;
+  status)
+    if [ -f "$CONF" ]; then
+      echo "screenlock: $CONF"
+      grep -E '^(Autolock|LockOnResume|Timeout)=' "$CONF" || true
+    else
+      echo "screenlock: off (kiosk default; no $CONF)"
+    fi
+    ;;
+  on)
+    timeout=${2:-${MARTA_LOCK_TIMEOUT:-300}}
+    case "$timeout" in ''|*[!0-9]*) echo "marta-screenlock: timeout must be seconds" >&2; exit 2 ;; esac
+    write_conf true true "$timeout"
+    echo "screenlock: on (autolock after ${timeout}s; applies at next Plasma login)"
+    ;;
+  off)
+    write_conf false false 0
+    echo "screenlock: off (kiosk autologin remains)"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

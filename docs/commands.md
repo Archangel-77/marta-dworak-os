@@ -36,6 +36,25 @@ All commands honor `MARTA_ROOT` (default `/var/lib/marta`) and `MARTA_USER`
 | `marta upgrade --status` / `--confirm` / `--rollback` | inspect slot state, confirm new slot, or manually restore previous slot image |
 | `marta uninstall` | remove OS data/journal files under root |
 | `marta why` | provenance and outcome of last decision |
+| `marta firewall status` | show nftables service state and loaded ruleset |
+| `marta update status` | show unattended-upgrades config, upgradable package count, and floor-upgrade guidance |
+
+## Language-driven OS actions
+
+Before the model is consulted, `marta` recognizes a whitelisted action grammar
+(implemented in `tx/src/actions.rs`, never arbitrary shell):
+
+- `firewall status`, `network status` / `wifi status`, `backup status`,
+  `backup now` / `run backup`, `health status`
+- `open help`, `open calculator`, `open chrome`, `open thunderbird`,
+  `open haruna`, `open libreoffice`, `open dolphin`, `open konsole`,
+  `open kate`, `open okular`, `open gwenview`, `open spectacle`, `open ark`,
+  `open keepassxc`
+- `play <http(s) URL>`, `watch <URL>`, `open url <URL>` (Haruna)
+
+Actions run even when the local model is offline; GUI apps and media open as
+the `marta` user on Wayland. Outcomes are recorded in
+`/var/lib/marta/actions.log`. See [actions.md](actions.md).
 
 ## Preconditions
 
@@ -52,3 +71,22 @@ journal.
 
 If the full model is requested but absent locally, the resolver transparently
 falls back to the bundled reduced model and announces it.
+
+## Helper commands (installed to `/usr/local/bin`)
+
+| Command | What it does |
+| --- | --- |
+| `marta-screenlock status\|on [seconds]\|off` | Toggle optional Plasma idle/resume lock; kiosk autologin stays default |
+| `marta-privacy status\|dns-tls on\|off` | Optional opportunistic DNS-over-TLS via systemd-resolved; prints VPN limitations |
+| `marta-gpu status\|nvidia-plan` | Show GPU/Vulkan/VA-API info and optional proprietary NVIDIA guidance |
+| `marta-firewall-kdeconnect status\|on\|off` | Allow/deny KDE Connect LAN discovery ports 1714-1764 in the firewall profile |
+| `marta-voice-import ...` | Import local STT/TTS/OmniVoice binaries, models, and reference clips offline |
+| `marta sb status\|enroll-mok\|enroll-db\|verify-keys` | Secure Boot/TPM status, MOK import guidance, firmware db steps, and signing key verification |
+| `marta-voice-resident.service` | Optional user unit hook for a warm local voice engine configured in `~/.config/marta/voice-resident.conf` |
+| `marta-backup ...` | Restic status/init/run/snapshots/restore and timer enable/disable |
+| `marta-reset --recovery` / `--state-only --yes` | Recovery steps or state reset preserving `/home/marta` |
+| `marta-verify-release <dir>` | Verify SHA-256, manifest, and optional GPG signatures of a release directory |
+
+See [daily-driver.md](daily-driver.md), [network.md](network.md),
+[voice.md](voice.md), [gui.md](gui.md), and
+[release-signing.md](release-signing.md).

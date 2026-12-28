@@ -1,0 +1,61 @@
+#!/bin/sh
+# Optional DNS-over-TLS privacy toggle via systemd-resolved.
+# VPN profiles are managed in Plasma/NetworkManager; see docs/network.md.
+set -eu
+
+CONF=${MARTA_PRIVACY_CONF:-/etc/systemd/resolved.conf.d/10-marta-privacy.conf}
+
+usage() {
+  echo "usage: marta-privacy status | dns-tls on | dns-tls off"
+}
+
+restart_resolved() {
+  if [ -z "${MARTA_PRIVACY_NO_RESTART:-}" ] && [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; then
+    systemctl restart systemd-resolved 2>/dev/null || true
+  fi
+}
+
+cmd=${1:-status}
+case "$cmd" in
+  help|-h|--help|usage)
+    usage
+    ;;
+  status)
+    if [ -f "$CONF" ] && grep -q '^DNSOverTLS=' "$CONF"; then
+      echo "dns-over-tls: $(grep '^DNSOverTLS=' "$CONF" | tail -1 | cut -d= -f2-)"
+      echo "config: $CONF"
+    else
+      echo "dns-over-tls: off (default opportunistic not enabled)"
+    fi
+    echo "vpn: manage WireGuard/OpenVPN profiles in NetworkManager; no automatic kill-switch (docs/network.md)"
+    ;;
+  dns-tls)
+    mode=${2:-}
+    case "$mode" in
+      on|true|opportunistic)
+        mkdir -p "$(dirname "$CONF")"
+        cat > "$CONF" <<'EOF'
+# Managed by marta-privacy: optional DNS-over-TLS (opportunistic).
+[Resolve]
+DNSOverTLS=opportunistic
+EOF
+        chmod 644 "$CONF"
+        restart_resolved
+        echo "dns-over-tls: opportunistic enabled ($CONF)"
+        ;;
+      off|false)
+        rm -f "$CONF"
+        restart_resolved
+        echo "dns-over-tls: disabled"
+        ;;
+      *)
+        usage >&2
+        exit 2
+        ;;
+    esac
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

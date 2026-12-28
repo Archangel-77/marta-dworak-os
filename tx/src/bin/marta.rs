@@ -28,10 +28,12 @@ marta — speak to the OS.
   marta help       this text
   marta persona    show the Marta Dworak persona and covenant
   marta firewall   show default-deny inbound firewall status
+  marta update     package/security update status and floor upgrade guidance
   marta status     person, mode, model, daemon, queue, journal summary
   marta cancel     clear queued utterances in the daemon backlog
   marta transcript show | export <file> | clear local session transcript
   marta tpm        status | encrypt --recovery-key-file <file> | unlock
+  marta sb         status | enroll-mok [der] | enroll-db [crt] | verify-keys
   marta mode       show or set the mode tier
   marta model      status/list | full | reduced | import <gguf> [name]
   marta bind       list | show <name> | set <name> <value> | unset <name>
@@ -80,6 +82,10 @@ fn main() -> ExitCode {
             firewall_status();
             ExitCode::SUCCESS
         }
+        Some("update") => {
+            update_cmd(&args[1..]);
+            ExitCode::SUCCESS
+        }
         Some("cancel") => {
             cancel();
             ExitCode::SUCCESS
@@ -92,6 +98,7 @@ fn main() -> ExitCode {
             tpm_cmd(&args[1..]);
             ExitCode::SUCCESS
         }
+        Some("sb") => sb_cmd(&args[1..]),
         Some("mode") => {
             mode(&args[1..]);
             ExitCode::SUCCESS
@@ -193,6 +200,43 @@ fn firewall_status() {
         Ok(out) if out.status.success() => print!("{}", String::from_utf8_lossy(&out.stdout)),
         Ok(_) => {}
         Err(e) => eprintln!("firewall: nft not available: {e}"),
+    }
+}
+
+fn update_cmd(args: &[String]) {
+    match args.first().map(|s| s.as_str()) {
+        Some("status") | None => {
+            println!("package updates:");
+            match fs::read_to_string("/etc/apt/apt.conf.d/20auto-upgrades") {
+                Ok(s) => {
+                    for line in s.lines().filter(|l| {
+                        l.contains("Unattended-Upgrade") || l.contains("Update-Package-Lists")
+                    }) {
+                        println!("  {}", line.trim());
+                    }
+                }
+                Err(_) => println!("  unattended-upgrades config not found"),
+            }
+            match Command::new("apt-get")
+                .args(["-s", "-o", "Debug::NoLocking=true", "upgrade"])
+                .output()
+            {
+                Ok(o) if o.status.success() => {
+                    let out = String::from_utf8_lossy(&o.stdout);
+                    let n = out.lines().filter(|l| l.starts_with("Inst ")).count();
+                    println!("  upgradable packages: {n}");
+                }
+                Ok(_) => println!("  apt status unavailable (run `apt-get update` as root)"),
+                Err(e) => println!("  apt-get unavailable: {e}"),
+            }
+            println!("floor image upgrades: use `marta upgrade --status` / `marta upgrade <image>` (A/B slots)");
+            println!("apply package updates: `sudo apt-get update && sudo apt-get upgrade` (unattended-upgrades handles security updates)");
+        }
+        Some("packages") => {
+            println!("Run as root: apt-get update && apt-get upgrade -y");
+            println!("Security updates are also handled by unattended-upgrades; floor images use `marta upgrade`.");
+        }
+        _ => eprintln!("usage: marta update status"),
     }
 }
 
@@ -1498,6 +1542,18 @@ fn tpm_unlock(r: &Path) -> Result<(), String> {
     }
     println!("unlocked and mounted {} via TPM2", r.display());
     Ok(())
+}
+
+fn sb_cmd(args: &[String]) -> ExitCode {
+    let helper =
+        std::env::var("MARTA_SB_HELPER").unwrap_or_else(|_| "/usr/local/bin/marta-sb".into());
+    match Command::new(&helper).args(args).status() {
+        Ok(status) => ExitCode::from(status.code().unwrap_or(1) as u8),
+        Err(e) => {
+            eprintln!("marta sb: cannot run {helper}: {e}");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 fn tpm_cmd(args: &[String]) {

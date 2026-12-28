@@ -1,0 +1,56 @@
+#!/bin/sh
+# Safe state reset / recovery guidance. Never touches /home/marta or the root floor.
+set -eu
+
+usage() {
+  cat <<'EOF'
+usage: marta-reset --state-only --yes
+       marta-reset --recovery
+
+--state-only --yes   Move /var/lib/marta to /var/lib/marta.reset-TIMESTAMP and
+                     start with empty Marta state. /home/marta is preserved.
+--recovery           Print the factory-reinstall / recovery procedure (does
+                     not change anything).
+
+Full OS factory reset is done by booting the Marta installer (ISO/USB) and
+reinstalling the floor; /home/marta is on the root filesystem and should be
+backed up first with marta-backup.
+EOF
+}
+
+case "${1:-help}" in
+  -h | --help | help)
+    usage
+    ;;
+  --recovery)
+    cat <<'EOF'
+Factory reset / recovery:
+1. Back up /home/marta and /var/lib/marta (sudo marta-backup run).
+2. Boot the Marta Dworak ISO or USB installer.
+3. Choose the target disk in the installer (marta.target=/dev/sdX or prompt).
+4. Reinstall the floor, then restore your home/state with marta-backup restore.
+Serial recovery console: ttyS0 (passwordless root).
+EOF
+    ;;
+  --state-only)
+    if [ "${2:-}" != "--yes" ]; then
+      echo "marta-reset: refusing state reset without --yes" >&2
+      exit 2
+    fi
+    if [ "$(id -u)" -ne 0 ]; then
+      echo "marta-reset: run as root (sudo)" >&2
+      exit 1
+    fi
+    ts=$(date +%Y%m%d-%H%M%S)
+    if [ -d /var/lib/marta ]; then
+      mv /var/lib/marta "/var/lib/marta.reset-$ts"
+    fi
+    install -d -m 700 /var/lib/marta
+    echo "marta-reset: previous state moved to /var/lib/marta.reset-$ts"
+    echo "marta-reset: /home/marta preserved; reboot to restart daemon/state cleanly"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

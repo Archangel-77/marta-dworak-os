@@ -4,6 +4,7 @@
 //! Unix socket (or queue.jsonl when the model is away) and replay in order
 //! when it returns. All changes go through the transaction layer (I1/I3).
 
+use marta_dworak_tx::actions::{self, Action};
 use marta_dworak_tx::gate::Gate;
 use marta_dworak_tx::ipc::{socket_path, Request, Response};
 use marta_dworak_tx::journal::{self, PersonJournals};
@@ -13,14 +14,131 @@ use marta_dworak_tx::resolver::{effective_mode, find_match};
 use marta_dworak_tx::variance::VarianceLog;
 use marta_dworak_tx::{Outcome, TxLayer};
 use std::env;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+fn capture(program: &str, args: &[&str]) -> (bool, String) {
+    match Command::new(program).args(args).output() {
+        Ok(out) => {
+            let mut text = String::from_utf8_lossy(&out.stdout).trim_end().to_string();
+            let err = String::from_utf8_lossy(&out.stderr).trim_end().to_string();
+            if !err.is_empty() {
+                if !text.is_empty() {
+                    text.push('\n');
+                }
+                text.push_str(&err);
+            }
+            (out.status.success(), text)
+        }
+        Err(e) => (false, format!("{program}: {e}")),
+    }
+}
+
+fn launch_as_marta(bin: &str, args: &[&str]) -> Result<(), String> {
+    let uid = Command::new("id")
+        .args(["-u", "marta"])
+        .output()
+        .map_err(|e| format!("cannot determine marta uid: {e}"))?;
+    if !uid.status.success() {
+        return Err("user marta does not exist".into());
+    }
+    let uid = String::from_utf8_lossy(&uid.stdout).trim().to_string();
+    let runtime = format!("/run/user/{uid}");
+    let mut cmd = Command::new("runuser");
+    cmd.args([
+        "-u",
+        "marta",
+        "--",
+        "env",
+        &format!("XDG_RUNTIME_DIR={runtime}"),
+        "WAYLAND_DISPLAY=wayland-0",
+        &format!("DBUS_SESSION_BUS_ADDRESS=unix:path={runtime}/bus"),
+        "QT_QPA_PLATFORM=wayland",
+        "GDK_BACKEND=wayland",
+        "HOME=/home/marta",
+        "USER=marta",
+        "LOGNAME=marta",
+        bin,
+    ]);
+    cmd.args(args);
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("could not launch {bin}: {e}"))
+}
+
+fn log_action(root: &Path, person: &str, action: &Action, outcome: &str) {
+    let path = root.join("actions.log");
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if let Ok(mut f) = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .open(&path)
+    {
+        let one_line = outcome.replace('\n', " | ");
+        let _ = writeln!(
+            f,
+            "{secs} person={person} action={action:?} outcome={one_line}"
+        );
+    }
+}
+
+fn execute_action(root: &Path, person: &str, action: &Action) -> String {
+    let outcome = match action {
+        Action::FirewallStatus => {
+            let (_, state) = capture("systemctl", &["is-active", "nftables.service"]);
+            let (_, rules) = capture("nft", &["list", "ruleset"]);
+            format!("firewall: {}\n{}", state.trim(), rules.trim())
+        }
+        Action::NetworkStatus => {
+            let (_, state) = capture("nmcli", &["-t", "-f", "STATE", "general"]);
+            let (_, devices) = capture(
+                "nmcli",
+                &[
+                    "-t",
+                    "-f",
+                    "DEVICE,TYPE,STATE,CONNECTION",
+                    "device",
+                    "status",
+                ],
+            );
+            format!("network: {}\n{}", state.trim(), devices.trim())
+        }
+        Action::BackupStatus => capture("/usr/local/bin/marta-backup", &["status"]).1,
+        Action::BackupRun => {
+            let (ok, out) = capture("/usr/local/bin/marta-backup", &["run"]);
+            if ok {
+                format!("backup: {out}")
+            } else {
+                format!("I refused: backup failed: {out}")
+            }
+        }
+        Action::HealthStatus => capture("/usr/local/bin/marta-doctor", &[]).1,
+        Action::OpenApp(bin) => match launch_as_marta(bin, &[]) {
+            Ok(()) => format!("opened {bin}"),
+            Err(e) => format!("I refused: {e}"),
+        },
+        Action::PlayUrl(url) => match launch_as_marta("/usr/bin/haruna", &[url.as_str()]) {
+            Ok(()) => format!("playing {url}"),
+            Err(e) => format!("I refused: {e}"),
+        },
+    };
+    log_action(root, person, action, &outcome);
+    outcome
+}
 
 struct Control {
     root: PathBuf,
@@ -90,6 +208,10 @@ impl Control {
             }};
         }
         let _guard = self.gate.enter();
+        if let Some(action) = actions::parse(utterance) {
+            let msg = execute_action(&self.root, &self.person, &action);
+            return (true, msg);
+        }
         let (mode, resolver) = effective_mode(&self.root);
         if !resolver.model_available() {
             return (false, out);

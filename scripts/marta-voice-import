@@ -1,0 +1,130 @@
+#!/bin/sh
+# Offline voice model/binary/reference importer with optional SHA-256 check.
+set -eu
+
+VOICE_DIR=${MARTA_VOICE_DIR:-/usr/local/share/marta/voice}
+VOICE_CONF=${MARTA_VOICE_CONF:-/etc/marta/voice.conf}
+BIN_DIR=${MARTA_VOICE_BIN_DIR:-/usr/local/bin}
+EXPECTED_SHA=${MARTA_VOICE_SHA256:-}
+
+usage() {
+  cat <<'EOF'
+usage: marta-voice-import status
+       marta-voice-import stt <whisper-model.bin>
+       marta-voice-import tts <voice.onnx> [voice.onnx.json]
+       marta-voice-import ref <reference.wav> [reference-text]
+       marta-voice-import binary <stt|tts|omnivoice> <executable>
+Optional: MARTA_VOICE_SHA256=<hex> verifies the imported file before copy.
+Targets: MARTA_VOICE_DIR, MARTA_VOICE_CONF, MARTA_VOICE_BIN_DIR overrides.
+EOF
+}
+
+die() { echo "marta-voice-import: $*" >&2; exit 1; }
+
+verify_source() {
+  [ -f "$1" ] || die "not a file: $1"
+  [ -s "$1" ] || die "file is empty: $1"
+  if [ -n "$EXPECTED_SHA" ]; then
+    got=$(sha256sum "$1" | awk '{print $1}')
+    [ "$got" = "$EXPECTED_SHA" ] || die "SHA-256 mismatch for $1 (got $got)"
+  fi
+}
+
+set_conf() {
+  key=$1
+  value=$2
+  mkdir -p "$(dirname "$VOICE_CONF")"
+  tmp="${VOICE_CONF}.tmp.$$"
+  if [ -f "$VOICE_CONF" ]; then
+    grep -v "^${key}=" "$VOICE_CONF" > "$tmp" || true
+  else
+    : > "$tmp"
+  fi
+  printf '%s=%s\n' "$key" "$value" >> "$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$VOICE_CONF"
+}
+
+copy_file() {
+  src=$1
+  dst=$2
+  mkdir -p "$(dirname "$dst")"
+  install -m 644 "$src" "$dst"
+}
+
+copy_bin() {
+  src=$1
+  dst=$2
+  mkdir -p "$(dirname "$dst")"
+  install -m 755 "$src" "$dst"
+}
+
+cmd=${1:-status}
+if [ $# -gt 0 ]; then shift; fi
+case "$cmd" in
+  help|-h|--help|usage)
+    usage
+    ;;
+  status)
+    echo "voice-dir: $VOICE_DIR"
+    echo "voice-conf: $VOICE_CONF"
+    echo "files:"
+    ls -1 "$VOICE_DIR" 2>/dev/null || echo "  (none)"
+    if [ -x /usr/local/bin/marta-voice ]; then
+      /usr/local/bin/marta-voice available || true
+    fi
+    ;;
+  stt)
+    src=${1:-}; [ -n "$src" ] || { usage >&2; exit 2; }
+    verify_source "$src"
+    dest="$VOICE_DIR/whisper.bin"
+    copy_file "$src" "$dest"
+    set_conf MARTA_STT_MODEL "$dest"
+    echo "imported STT model: $dest"
+    ;;
+  tts)
+    src=${1:-}; cfg=${2:-}
+    [ -n "$src" ] || { usage >&2; exit 2; }
+    verify_source "$src"
+    dest="$VOICE_DIR/voice.onnx"
+    copy_file "$src" "$dest"
+    if [ -z "$cfg" ] && [ -f "${src}.json" ]; then cfg="${src}.json"; fi
+    if [ -n "$cfg" ]; then
+      [ -f "$cfg" ] || die "config not found: $cfg"
+      copy_file "$cfg" "$VOICE_DIR/voice.onnx.json"
+    fi
+    set_conf MARTA_TTS_MODEL "$dest"
+    echo "imported TTS model: $dest"
+    ;;
+  ref)
+    src=${1:-}; ref_text=${2:-}
+    [ -n "$src" ] || { usage >&2; exit 2; }
+    verify_source "$src"
+    [ "$(dd if="$src" bs=4 count=1 2>/dev/null)" = "RIFF" ] || die "reference is not a WAV file"
+    dest="$VOICE_DIR/pl-reference.wav"
+    copy_file "$src" "$dest"
+    set_conf MARTA_OMNIVOICE_REF_AUDIO "$dest"
+    if [ -n "$ref_text" ]; then
+      set_conf MARTA_OMNIVOICE_REF_TEXT "$ref_text"
+    fi
+    echo "imported OmniVoice reference: $dest"
+    ;;
+  binary)
+    kind=${1:-}; src=${2:-}
+    [ -n "$kind" ] && [ -n "$src" ] || { usage >&2; exit 2; }
+    verify_source "$src"
+    case "$kind" in
+      stt) dest="$BIN_DIR/whisper-cli"; key=MARTA_VOICE_STT ;;
+      tts) dest="$BIN_DIR/piper"; key=MARTA_VOICE_TTS ;;
+      omnivoice) dest="$BIN_DIR/omnivoice-infer"; key=MARTA_OMNIVOICE_BIN ;;
+      *) die "binary kind must be stt, tts, or omnivoice" ;;
+    esac
+    copy_bin "$src" "$dest"
+    set_conf "$key" "$dest"
+    echo "imported $kind binary: $dest"
+    ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

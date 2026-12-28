@@ -100,3 +100,20 @@ app. Apps run normally as the `marta` user next to the Plasma desktop.
 
 Post-rebuild checks (Thunderbird account setup, Chrome Google sign-in, and
 Haruna/yt-dlp playback in Plasma) are tracked as item A5 in [todo.md](../todo.md).
+
+## Default apps and MIME associations
+
+The `marta` user profile ships `~/.config/mimeapps.list` so files and links open
+in the intended apps without an interactive chooser:
+
+| Content | Default |
+| --- | --- |
+| Web pages / `http` / `https` | Google Chrome |
+| Email / `mailto` | Thunderbird |
+| Video and audio files | Haruna |
+| PDF | Okular |
+| Images | Gwenview |
+| Writer/Calc/Impress documents (ODF, DOCX/XLSX/PPTX, legacy Office) | LibreOffice |
+
+Edit `~/.config/mimeapps.list` or use **System Settings → Applications →
+File Associations** to override per user.

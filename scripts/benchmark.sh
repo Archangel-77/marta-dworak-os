@@ -57,8 +57,22 @@ if [ -r /proc/meminfo ]; then
   echo "mem_available_kb: $mem"; metric mem_available_kb "$mem"
 fi
 if command -v systemd-analyze >/dev/null 2>&1; then
-  echo "boot: $(systemd-analyze 2>/dev/null | head -1)"
+  boot_line=$(systemd-analyze 2>/dev/null | head -1)
+  echo "boot: $boot_line"
+  boot_s=$(printf '%s\n' "$boot_line" | sed -n 's/.*= \([0-9.]*\)s.*/\1/p' | head -1)
+  if [ -n "$boot_s" ]; then
+    boot_ms=$(awk -v s="$boot_s" 'BEGIN { printf "%.0f", s * 1000 }')
+    metric boot_ms "$boot_ms"
+  fi
 fi
+rss_kb() {
+  ps -eo comm=,rss= 2>/dev/null | awk -v n="$1" '$1 == n { s += $2 } END { print s + 0 }'
+}
+for app in plasmashell kwin_wayland google-chrome thunderbird libreoffice.bin haruna; do
+  r=$(rss_kb "$app")
+  echo "rss_kb: $app=$r"
+  metric "${app}_rss_kb" "$r"
+done
 
 if [ -n "$BIN" ]; then
   MARTA_ROOT="$ROOT" measure status "$BIN" status
@@ -83,6 +97,12 @@ if command -v ollama >/dev/null 2>&1; then
     ms=$((t1 - t0)); echo "cmd: model_turn ms=$ms"; metric model_turn_ms "$ms"
   fi
 fi
+if [ "${MARTA_BENCH_VOICE:-0}" = "1" ] && command -v marta-voice >/dev/null 2>&1; then
+  t0=$(now_ms)
+  marta-voice speak "Marta benchmark." >/dev/null 2>&1
+  t1=$(now_ms)
+  ms=$((t1 - t0)); echo "cmd: voice_speak ms=$ms"; metric voice_speak_ms "$ms"
+fi
 
 jbytes=$(cat "$ROOT"/*.journal.json 2>/dev/null | wc -c | tr -d ' ')
 echo "journal_bytes: $jbytes"; metric journal_bytes "$jbytes"
@@ -94,17 +114,20 @@ if [ -n "$CHECK" ] && [ -f "$CHECK" ]; then
   fail=0
   while IFS='=' read -r key base; do
     k=${key#metric:}
+    unit=ms
+    slack=$SLACK
     case "$k" in
       *_ms) ;;
+      *_rss_kb) unit=KB; slack=0 ;;
       *) continue ;;
     esac
     case "$base" in ''|*[!0-9]*) continue ;; esac
     cur=$(grep "^metric:$k=" "$SAVE" 2>/dev/null | tail -1 | cut -d= -f2)
     [ -z "$cur" ] && continue
-    if awk -v c="$cur" -v b="$base" -v f="$FACTOR" -v s="$SLACK" 'BEGIN { exit !(c <= b * f + s) }'; then
-      echo "PASS  $k current=${cur}ms baseline=${base}ms"
+    if awk -v c="$cur" -v b="$base" -v f="$FACTOR" -v s="$slack" 'BEGIN { exit !(c <= b * f + s) }'; then
+      echo "PASS  $k current=${cur}${unit} baseline=${base}${unit}"
     else
-      echo "FAIL  regression: $k current=${cur}ms baseline=${base}ms (limit $(awk -v b="$base" -v f="$FACTOR" -v s="$SLACK" 'BEGIN{printf "%.0f", b*f+s}')ms)"
+      echo "FAIL  regression: $k current=${cur}${unit} baseline=${base}${unit} (limit $(awk -v b="$base" -v f="$FACTOR" -v s="$slack" 'BEGIN{printf "%.0f", b*f+s}')${unit})"
       fail=1
     fi
   done < "$CHECK"

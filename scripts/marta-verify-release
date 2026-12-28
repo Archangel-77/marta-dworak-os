@@ -1,0 +1,45 @@
+#!/bin/sh
+# Verify a Marta release directory (checksums + optional GPG signature).
+set -eu
+
+DIR=${1:-.}
+[ -d "$DIR" ] || { echo "usage: marta-verify-release <release-dir>" >&2; exit 2; }
+[ -f "$DIR/SHA256SUMS" ] || { echo "missing $DIR/SHA256SUMS" >&2; exit 1; }
+
+verify_sig() {
+  f=$1
+  if [ -f "$DIR/$f.asc" ]; then
+    if command -v gpg >/dev/null 2>&1; then
+      gpg --verify "$DIR/$f.asc" "$DIR/$f"
+    else
+      echo "marta-verify-release: $f.asc present but gpg is not installed" >&2
+      exit 1
+    fi
+  elif [ "${MARTA_REQUIRE_SIGNATURE:-0}" = "1" ]; then
+    echo "marta-verify-release: signature required but $f.asc is missing" >&2
+    exit 1
+  fi
+}
+
+verify_sig SHA256SUMS
+verify_sig manifest.json
+verify_sig SBOM.json
+verify_sig marta.iso
+verify_sig marta-usb.img
+(cd "$DIR" && sha256sum -c SHA256SUMS)
+if [ -f "$DIR/manifest.json" ] && command -v python3 >/dev/null 2>&1; then
+  python3 - "$DIR" <<'PY'
+import json, os, sys
+d = sys.argv[1]
+m = json.load(open(os.path.join(d, "manifest.json")))
+sums = {}
+for line in open(os.path.join(d, "SHA256SUMS")):
+    parts = line.split()
+    if len(parts) >= 2:
+        sums[os.path.basename(parts[1])] = parts[0]
+for name, meta in m.get("artifacts", {}).items():
+    assert sums.get(name) == meta.get("sha256"), f"manifest hash mismatch for {name}"
+print("manifest: hashes match SHA256SUMS")
+PY
+fi
+echo "release verified: $DIR"
