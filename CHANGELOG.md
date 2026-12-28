@@ -63,6 +63,11 @@ CLI or image layout, and breaking changes are called out in release notes.
   Plasma/System Settings remain underneath for customization, ttyS0 remains
   the passwordless recovery path, and `MARTA_GUI=off` builds the text-only
   console.
+- Wrocław/Odra tribute inspired by the Osoba Odra river-personhood movement:
+  a flowing river ribbon in the black/red wallpaper, the original line `For
+  the Odra — because a river is a person too.` in SDDM, the GTK4 shell, and
+  `/etc/issue`/`/etc/motd`, with a muted river-blue accent; see
+  `docs/odra.md`.
 
 ## [0.1.0] - 2026-12-28
 

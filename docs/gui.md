@@ -27,8 +27,11 @@ top. The language core and text recovery remain intact.
   dedication, built on the tested Debian Maui theme assets. Configured in
   `/etc/sddm.conf.d/10-marta.conf`.
 - **Plasma identity:** `/usr/share/color-schemes/MartaRed.colors`,
-  `/usr/share/marta/marta-wallpaper.png`, and `~marta/.config/kdeglobals`.
-  KWallet prompts and screen locking are disabled for the kiosk experience.
+  `/usr/share/marta/marta-wallpaper.png` (with the quiet Odra river ribbon),
+  and `~marta/.config/kdeglobals`. KWallet prompts and screen locking are
+  disabled for the kiosk experience. The SDDM theme and GTK4 shell also show
+  the river-blue line `For the Odra — because a river is a person too.`; see
+  [odra.md](odra.md).
 - **GTK4 client:** `gui/marta-gui.c` has the dedication and a chat history/input
   layout. It sends utterances to `marta-daemon` over `/run/marta.sock`, so all
   changes still go through the transaction/journal layer (I1/I3).

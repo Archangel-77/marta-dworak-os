@@ -26,6 +26,7 @@ the text recovery path. The model speaks as her — see
 | [INSTALL.md](INSTALL.md) | Install and bare-metal USB instructions |
 | [PERSONA.md](PERSONA.md) | The Marta Dworak covenant persona for the model |
 | [docs/gui.md](docs/gui.md) | Graphical interface: Plasma 6 Wayland + SDDM + GTK4 shell, HDR, text fallback |
+| [docs/odra.md](docs/odra.md) | Wrocław's Odra river tribute, inspired by Osoba Odra |
 | [HARDWARE_TEST.md](HARDWARE_TEST.md) | Physical-machine validation checklist |
 | [LICENSE](LICENSE) | MIT license |
 

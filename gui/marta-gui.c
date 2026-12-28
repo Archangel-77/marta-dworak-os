@@ -306,6 +306,10 @@ static void activate(GtkApplication *app, gpointer user_data) {
     gtk_box_append(GTK_BOX(row), send_button);
     gtk_box_append(GTK_BOX(root), row);
 
+    GtkWidget *odra = gtk_label_new("For the Odra — because a river is a person too.");
+    gtk_widget_add_css_class(odra, "odra");
+    gtk_box_append(GTK_BOX(root), odra);
+
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_string(css,
         "window, .root { background-color: #050505; color: #f6e7e9; }"
@@ -319,6 +323,7 @@ static void activate(GtkApplication *app, gpointer user_data) {
         ".send { background-color: #931522; color: #ffffff; border: none; border-radius: 10px; padding: 10px 20px; font-weight: 700; }"
         ".send:hover { background-color: #c21a2b; }"
         ".send:disabled { background-color: #3d0c12; color: #a98b8f; }"
+        ".odra { font-size: 12px; letter-spacing: 1px; color: #9fb6c9; }"
     );
     gtk_style_context_add_provider_for_display(
         gdk_display_get_default(), GTK_STYLE_PROVIDER(css),

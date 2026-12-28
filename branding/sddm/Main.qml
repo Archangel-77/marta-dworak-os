@@ -79,6 +79,20 @@ Rectangle {
         text: "Thank you for showing me how to walk again, on the path to the mountain..."
     }
 
+    Text {
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.leftMargin: 60
+        anchors.rightMargin: 60
+        anchors.bottomMargin: 58
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        color: "#9fb6c9"
+        font.pixelSize: 14
+        text: "For the Odra — because a river is a person too."
+    }
+
     Background {
         anchors.fill: parent
         source: Qt.resolvedUrl(config.background)

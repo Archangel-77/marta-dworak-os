@@ -99,11 +99,13 @@ rm -rf /mnt/floor/var/lib/apt/lists/* /mnt/floor/var/cache/apt/* /mnt/floor/etc/
 cat > /mnt/floor/etc/issue <<'EOF'
 Marta Dworak OS
 "Thank you for showing me how to walk again, on the path to the mountain..."
+For the Odra — because a river is a person too.
 
 Debian GNU/Linux 13 \n \l
 EOF
 cat > /mnt/floor/etc/motd <<'EOF'
 "Thank you for showing me how to walk again, on the path to the mountain..."
+For the Odra — because a river is a person too.
 
 Welcome home.
 EOF
