@@ -28,6 +28,7 @@ the text recovery path. The model speaks as her — see
 | [docs/gui.md](docs/gui.md) | Graphical interface: Plasma 6 Wayland + SDDM + GTK4 shell, HDR, text fallback |
 | [docs/odra.md](docs/odra.md) | Wrocław's Odra river tribute, inspired by Osoba Odra |
 | [docs/voice.md](docs/voice.md) | Local push-to-talk microphone, whisper.cpp/Piper setup, `MARTA_VOICE=1` build flag |
+| [docs/network.md](docs/network.md) | NetworkManager wired DHCP/Wi-Fi, systemd-resolved DNS, QEMU network checks |
 | [HARDWARE_TEST.md](HARDWARE_TEST.md) | Physical-machine validation checklist |
 | [LICENSE](LICENSE) | MIT license |
 

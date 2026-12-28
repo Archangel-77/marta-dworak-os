@@ -40,3 +40,6 @@ from reports in [docs/hardware-reports](hardware-reports/).
 - ARM64/RISC-V builders exist (`build-floor-machine.sh`) but are not yet
   validated (roadmap 6.4).
 - Wi-Fi firmware/drivers vary; wired networking is the conservative default.
+  NetworkManager, Plasma applet, systemd-resolved, and common non-free-firmware
+  Wi-Fi packages are wired in the build; post-rebuild QEMU validation is tracked
+  as item N5 in `todo.md`.

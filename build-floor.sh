@@ -8,6 +8,7 @@ IMG=/opt/marta/floor.raw
 REPO_DIR=$(cd "$(dirname "$0")" && pwd)
 GUI_MODE="${MARTA_GUI:-plasma}"
 VOICE_MODE="${MARTA_VOICE:-0}"
+NET_MODE="${MARTA_NETWORK:-on}"
 source "$REPO_DIR/scripts/sb-lib.sh"
 sb_require
 
@@ -77,6 +78,18 @@ chroot /mnt/floor /bin/bash -c "
       if apt-cache show \"\$p\" >/dev/null 2>&1; then VOICE_PKGS=\"\$VOICE_PKGS \$p\"; fi
     done
   fi
+  NET_PKGS=''
+  if [ \"$NET_MODE\" != 'off' ]; then
+    for p in network-manager systemd-resolved wpasupplicant wireless-regdb iproute2 iputils-ping curl ca-certificates iw rfkill dbus polkitd libpam-systemd; do
+      if apt-cache show \"\$p\" >/dev/null 2>&1; then NET_PKGS=\"\$NET_PKGS \$p\"; fi
+    done
+    if [ \"$GUI_MODE\" != 'off' ]; then
+      if apt-cache show plasma-nm >/dev/null 2>&1; then NET_PKGS=\"\$NET_PKGS plasma-nm\"; fi
+    fi
+    for p in firmware-iwlwifi firmware-realtek firmware-atheros firmware-brcm80211 firmware-mediatek firmware-misc-nonfree; do
+      if apt-cache show \"\$p\" >/dev/null 2>&1; then NET_PKGS=\"\$NET_PKGS \$p\"; fi
+    done
+  fi
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs \$GPU_PKGS >/dev/null
   if [ -n \"\$GUI_PKGS\" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$GUI_PKGS >/dev/null
@@ -84,13 +97,17 @@ chroot /mnt/floor /bin/bash -c "
   if [ -n \"\$VOICE_PKGS\" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$VOICE_PKGS >/dev/null
   fi
+  if [ -n \"\$NET_PKGS\" ]; then
+    DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$NET_PKGS >/dev/null
+  fi
   groupadd -f marta-ipc
+  groupadd -f netdev
   if [ \"$GUI_MODE\" != 'off' ]; then
     if ! id marta >/dev/null 2>&1; then
       useradd --create-home --shell /bin/bash --user-group marta
     fi
     passwd -d marta >/dev/null 2>&1 || true
-    for g in marta-ipc video render input audio; do
+    for g in marta-ipc netdev video render input audio; do
       if getent group \"\$g\" >/dev/null 2>&1; then usermod -aG \"\$g\" marta; fi
     done
   fi
@@ -102,6 +119,25 @@ chroot /mnt/floor /bin/bash -c "
   sed -i 's/^root:\*:/root::/' /etc/shadow
 "
 rm -rf /mnt/floor/var/lib/apt/lists/* /mnt/floor/var/cache/apt/* /mnt/floor/etc/resolv.conf
+if [ "$NET_MODE" != "off" ]; then
+  mkdir -p /mnt/floor/etc/NetworkManager/conf.d /mnt/floor/etc/systemd/system/multi-user.target.wants
+  cat > /mnt/floor/etc/NetworkManager/conf.d/10-marta.conf <<'EOF'
+[main]
+plugins=keyfile
+dhcp=internal
+dns=systemd-resolved
+
+[connectivity]
+enabled=false
+EOF
+  ln -sf /usr/lib/systemd/system/NetworkManager.service /mnt/floor/etc/systemd/system/multi-user.target.wants/NetworkManager.service
+  ln -sf /usr/lib/systemd/system/systemd-resolved.service /mnt/floor/etc/systemd/system/multi-user.target.wants/systemd-resolved.service
+  ln -sfn /run/systemd/resolve/stub-resolv.conf /mnt/floor/etc/resolv.conf
+else
+  rm -f /mnt/floor/etc/systemd/system/multi-user.target.wants/NetworkManager.service \
+    /mnt/floor/etc/systemd/system/multi-user.target.wants/systemd-resolved.service \
+    /mnt/floor/etc/NetworkManager/conf.d/10-marta.conf
+fi
 # Recovery shell (I2): serial ttyS0 stays a stock passwordless root login.
 # The default GUI build replaces the tty1 console with SDDM/Plasma; the
 # text-only build or GUI fallback uses marta-console.service on tty1.

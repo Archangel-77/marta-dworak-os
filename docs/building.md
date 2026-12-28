@@ -20,7 +20,9 @@ automatically. Use `MARTA_GUI=off` for a text-only floor; see [gui.md](gui.md).
 The local microphone/TTS layer is opt-in with `MARTA_VOICE=1` plus local
 `MARTA_WHISPER_BIN`/`MARTA_STT_MODEL`/`MARTA_PIPER_BIN`/`MARTA_TTS_MODEL`
 paths (and optional OmniVoice Polish-accented-English variables); see
-[voice.md](voice.md).
+[voice.md](voice.md). Basic networking (NetworkManager, Plasma applet,
+systemd-resolved, Wi-Fi firmware/tools) is enabled by default; use
+`MARTA_NETWORK=off` to omit it; see [network.md](network.md).
 
 ## Normal build
 

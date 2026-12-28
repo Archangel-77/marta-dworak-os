@@ -33,7 +33,9 @@ qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/bios.qcow2"
 (
   nap 12; printf 'root\n'; nap 3
   printf 'echo ===CHECK===\n'; nap 1
-  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer marta-health.service serial-getty@ttyS0.service sddm.service; do echo SVC:$s=$(systemctl is-active $s); done; if systemctl is-active --quiet sddm.service || systemctl is-active --quiet marta-gui.service || systemctl is-active --quiet marta-console.service; then echo SVC:marta-ui.service=active; else echo SVC:marta-ui.service=inactive; fi\n'; nap 3
+  printf 'for s in marta-daemon.service ollama.service marta-watchdog.timer marta-health.service serial-getty@ttyS0.service sddm.service NetworkManager.service systemd-resolved.service; do echo SVC:$s=$(systemctl is-active $s); done; if systemctl is-active --quiet sddm.service || systemctl is-active --quiet marta-gui.service || systemctl is-active --quiet marta-console.service; then echo SVC:marta-ui.service=active; else echo SVC:marta-ui.service=inactive; fi\n'; nap 3
+  nap 5
+  printf 'echo NM_STATE=$(nmcli -t -f STATE general 2>/dev/null); ip -4 -o addr show scope global; ip route\n'; nap 2
   printf 'marta mode cautious\n'; nap 1
   printf 'marta mode\n'; nap 1
   printf 'marta-doctor\n'; nap 4
@@ -46,7 +48,7 @@ qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/bios.qcow2"
   printf 'echo QUEUE_BEGIN; cat /var/lib/marta/queue.jsonl; echo QUEUE_END\n'; nap 1
   printf 'poweroff -f\n'; nap 2
 ) | timeout "$QEMU_TIMEOUT" qemu-system-x86_64 $KVM -drive file="$WORK/bios.qcow2",if=virtio,format=qcow2 \
-  -boot c -nographic -no-reboot -m 2G -smp 4 > "$WORK/bios.log" 2>&1
+  -nic user,model=e1000 -boot c -nographic -no-reboot -m 2G -smp 4 > "$WORK/bios.log" 2>&1
 check "$WORK/bios.log" "Genesis login:" "BIOS: passwordless login prompt on ttyS0"
 check "$WORK/bios.log" "SVC:marta-daemon.service=active" "service: marta-daemon active"
 check "$WORK/bios.log" "SVC:ollama.service=active" "service: ollama active"
@@ -55,6 +57,11 @@ check "$WORK/bios.log" "SVC:marta-health.service=active" "service: marta-health 
 check "$WORK/bios.log" "SVC:sddm.service=active" "service: SDDM display manager active"
 check "$WORK/bios.log" "SVC:marta-ui.service=active" "service: Plasma/SDDM or text fallback UI active"
 check "$WORK/bios.log" "SVC:serial-getty@ttyS0.service=active" "service: serial-getty@ttyS0 active"
+check "$WORK/bios.log" "SVC:NetworkManager.service=active" "service: NetworkManager active"
+check "$WORK/bios.log" "SVC:systemd-resolved.service=active" "service: systemd-resolved active"
+check "$WORK/bios.log" "NM_STATE=connected" "network: NetworkManager connected"
+check "$WORK/bios.log" "10.0.2.15/24" "network: QEMU e1000 got DHCP lease"
+check "$WORK/bios.log" "default via 10.0.2.2" "network: default route via QEMU gateway"
 check "$WORK/bios.log" "mode: cautious" "mode: cautious persists across calls"
 check "$WORK/bios.log" "reduced mode" "mode: reduced vocabulary announced"
 check "$WORK/bios.log" "== result:" "marta-doctor produced report"
@@ -71,7 +78,7 @@ echo "== UEFI boot: $IMG"
 qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/uefi.qcow2"
 if [ -f /usr/share/ovmf/OVMF.fd ]; then
   timeout "$UEFI_TIMEOUT" qemu-system-x86_64 $KVM -bios /usr/share/ovmf/OVMF.fd \
-    -drive file="$WORK/uefi.qcow2",if=virtio,format=qcow2 -nographic -no-reboot \
+    -drive file="$WORK/uefi.qcow2",if=virtio,format=qcow2 -nic user,model=e1000 -nographic -no-reboot \
     -m 2G -smp 4 > "$WORK/uefi.log" 2>&1
   check "$WORK/uefi.log" "Genesis login:" "UEFI: reaches login prompt"
 else

@@ -66,6 +66,11 @@ CLI or image layout, and breaking changes are called out in release notes.
 - Persona access: `marta persona` prints the embedded covenant persona, the
   GTK4 shell has a **Persona** reader dialog, and `build-floor.sh` installs
   `PERSONA.md` at `/usr/share/marta/PERSONA.md` for offline reference.
+- Basic networking: NetworkManager, Plasma NetworkManager applet, wired DHCP,
+  Wi-Fi (`wpasupplicant`, `iw`, `rfkill`, conditional non-free-firmware
+  packages), systemd-resolved DNS, CLI tools (`ip`, `ping`, `curl`, `nmcli`),
+  `netdev` group for the `marta` user, non-blocking offline boot, no inbound
+  services, `MARTA_NETWORK=off` build switch, and QEMU e1000 DHCP/route checks.
 - Polish-accented English TTS path: optional OmniVoice cross-lingual cloning
   using Wilga 0.3.0's synthetic Polish `marta` reference clip, helper support
   and fallback ordering, `scripts/fetch-omni-reference.sh`, and opt-in

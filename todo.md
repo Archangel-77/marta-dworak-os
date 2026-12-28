@@ -537,3 +537,41 @@ without requiring recordings of Marta.
   sample (384,044-byte RIFF WAV) to `/var/tmp/omni-ref.wav`.
 - `sh -n` on both scripts, `bash -n build-floor.sh`, GTK compile, and Rust
   tests remain green; images intentionally not rebuilt.
+
+### Basic networking pass (2026-12-28)
+
+Goal: make wired DHCP and Wi-Fi work in the installed OS and Plasma applet,
+without blocking offline boot or exposing inbound services.
+
+- [x] **N1 [P1] Network packages.**
+      Add NetworkManager, plasma-nm (GUI builds), systemd-resolved,
+      wpasupplicant, wireless-regdb, iproute2, iputils-ping, curl,
+      ca-certificates, iw, rfkill, dbus, polkitd, libpam-systemd, and
+      conditional non-free-firmware Wi-Fi firmware packages; keep
+      `MARTA_NETWORK=off` as an opt-out build switch.
+- [x] **N2 [P1] Boot configuration.**
+      Enable `NetworkManager.service` and `systemd-resolved.service`, point
+      `/etc/resolv.conf` at the resolved stub, configure keyfile/internal DHCP
+      with systemd-resolved DNS, disable NetworkManager's connectivity probe,
+      and never enable `NetworkManager-wait-online` (offline boot stays
+      non-blocking; Ollama stays loopback-only).
+- [x] **N3 [P1] Easy user control.**
+      Add `marta` to the `netdev` group (plus create the group) so Plasma's
+      NetworkManager applet / `nmcli` can manage connections without fighting
+      polkit; document wired DHCP, Wi-Fi, `nmcli`, `nmtui`, diagnostics, and
+      privacy/no-inbound-services.
+- [x] **N4 [P1] QEMU validation wiring.**
+      Attach an explicit e1000 user-mode NIC to `check-os.sh` BIOS/UEFI boots
+      and check NetworkManager/resolved active, `NM_STATE=connected`,
+      10.0.2.15 DHCP lease, and default route via 10.0.2.2.
+- [ ] **N5 [P1] Post-rebuild QEMU validation.**
+      After the final image rebuild, run `./check-os.sh` and confirm the new
+      network checks pass under BIOS and UEFI, then mark this item done.
+
+#### Basic networking verification (2026-12-28)
+
+- Source implementation complete: package/config wiring in `build-floor.sh`,
+  QEMU NIC/checks in `check-os.sh`, docs/network guide, and `MARTA_NETWORK=off`
+  fallback.
+- `bash -n build-floor.sh check-os.sh`, GTK compile, clippy, and Rust tests
+  pass. Images were not rebuilt per instruction, so N5 remains open.
