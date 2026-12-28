@@ -1,0 +1,109 @@
+//! marta-journal — one journal per person, per SPEC §6.4.
+//!
+//! The journal is the policy, and policy is personal. A shared journal would
+//! make one person's bind another's law. Each person gets their own journal
+//! file; the transaction layer is per-person.
+
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// A per-person journal store. Path is derived from the person's name.
+#[derive(Debug, Clone)]
+pub struct PersonJournals {
+    dir: PathBuf,
+}
+
+impl PersonJournals {
+    pub fn new(dir: impl AsRef<Path>) -> Self {
+        PersonJournals { dir: dir.as_ref().to_path_buf() }
+    }
+
+    /// The journal file for a person. Created on first use.
+    pub fn path_for(&self, person: &str) -> PathBuf {
+        self.dir.join(format!("{person}.journal.json"))
+    }
+
+    /// Load a person's journal, or an empty one.
+    pub fn load(&self, person: &str) -> PersonJournal {
+        let p = self.path_for(person);
+        fs::read_to_string(p)
+            .ok()
+            .and_then(|d| serde_json::from_str(&d).ok())
+            .unwrap_or_default()
+    }
+
+    /// List every person with a journal.
+    pub fn persons(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        if let Ok(rd) = fs::read_dir(&self.dir) {
+            for e in rd.flatten() {
+                if let Some(name) = e.file_name().to_str() {
+                    if let Some(stem) = name.strip_suffix(".journal.json") {
+                        out.push(stem.to_string());
+                    }
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+}
+
+/// One person's journal. Append-only, like the machine journal.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct PersonJournal {
+    pub person: String,
+    pub entries: Vec<String>,
+}
+
+impl PersonJournal {
+    pub fn append(&mut self, entry: impl Into<String>) {
+        self.entries.push(entry.into());
+    }
+
+    pub fn save(&self, path: impl AsRef<Path>) {
+        if let Ok(j) = serde_json::to_string(self) {
+            let _ = fs::write(path, j);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> PathBuf {
+        let p = std::env::temp_dir().join(format!("marta-pj-{name}"));
+        let _ = fs::remove_dir_all(&p);
+        fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    #[test]
+    fn journals_are_per_person() {
+        let d = tmp("per");
+        let pj = PersonJournals::new(&d);
+        let mut a = pj.load("alice");
+        a.append("did x");
+        a.save(pj.path_for("alice"));
+        let mut b = pj.load("bob");
+        b.append("did y");
+        b.save(pj.path_for("bob"));
+
+        assert_eq!(pj.load("alice").entries.len(), 1);
+        assert_eq!(pj.load("bob").entries.len(), 1);
+        assert_ne!(pj.path_for("alice"), pj.path_for("bob"));
+    }
+
+    #[test]
+    fn persons_lists_everyone() {
+        let d = tmp("list");
+        let pj = PersonJournals::new(&d);
+        let mut a = pj.load("alice");
+        a.save(pj.path_for("alice"));
+        let mut b = pj.load("bob");
+        b.save(pj.path_for("bob"));
+        assert_eq!(pj.persons(), vec!["alice".to_string(), "bob".to_string()]);
+    }
+}

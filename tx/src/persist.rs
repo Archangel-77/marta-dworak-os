@@ -1,0 +1,141 @@
+//! marta-persist — Bind and Assert, the persistent constructs.
+//!
+//! Bind  = make a setting persist.  Assert = a rule that must hold.
+//! Both outlive the session and are re-applied at boot from the journal
+//! (SPEC §2). Neither mutates the machine directly; each produces a
+//! Transaction the transaction layer applies.
+
+use crate::{Op, Transaction};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// A binding: a name to a value, persisted.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Binding {
+    pub name: String,
+    pub value: String,
+}
+
+/// An assertion: a rule that must hold, re-checked at boot.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Assertion {
+    pub rule: String,
+}
+
+/// The persistent store. Append-only, like the journal.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Persist {
+    pub bindings: Vec<Binding>,
+    pub assertions: Vec<Assertion>,
+}
+
+impl Persist {
+    pub fn load(path: impl AsRef<Path>) -> Self {
+        fs::read_to_string(path)
+            .ok()
+            .and_then(|d| serde_json::from_str(&d).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: impl AsRef<Path>) {
+        if let Ok(j) = serde_json::to_string(self) {
+            let _ = fs::write(path, j);
+        }
+    }
+
+    /// Bind a name. Returns the transaction that materializes it.
+    pub fn bind(&mut self, name: impl Into<String>, value: impl Into<String>) -> Transaction {
+        let name = name.into();
+        let value = value.into();
+        self.bindings.retain(|b| b.name != name);
+        self.bindings.push(Binding { name: name.clone(), value: value.clone() });
+        Transaction::new(
+            format!("bind {name}"),
+            vec![],
+            vec![Op::Write {
+                path: PathBuf::from(".marta").join(format!("{name}.bind")),
+                content: value.into_bytes(),
+            }],
+            None,
+            "bind",
+        )
+    }
+
+    /// Assert a rule. Returns the transaction that records it.
+    pub fn assert(&mut self, rule: impl Into<String>) -> Transaction {
+        let rule = rule.into();
+        self.assertions.push(Assertion { rule: rule.clone() });
+        Transaction::new(
+            format!("assert {rule}"),
+            vec![],
+            vec![Op::Write {
+                path: PathBuf::from(".marta").join(format!("assert-{}.rule", self.assertions.len())),
+                content: rule.into_bytes(),
+            }],
+            None,
+            "assert",
+        )
+    }
+
+    /// Re-apply every binding and assertion at boot. Returns the transactions.
+    pub fn replay(&self) -> Vec<Transaction> {
+        let mut txs = Vec::new();
+        for b in &self.bindings {
+            txs.push(Transaction::new(
+                format!("replay bind {}", b.name),
+                vec![],
+                vec![Op::Write {
+                    path: PathBuf::from(".marta").join(format!("{}.bind", b.name)),
+                    content: b.value.as_bytes().to_vec(),
+                }],
+                None,
+                "replay",
+            ));
+        }
+        for (i, a) in self.assertions.iter().enumerate() {
+            txs.push(Transaction::new(
+                format!("replay assert {}", a.rule),
+                vec![],
+                vec![Op::Write {
+                    path: PathBuf::from(".marta").join(format!("assert-{}.rule", i + 1)),
+                    content: a.rule.as_bytes().to_vec(),
+                }],
+                None,
+                "replay",
+            ));
+        }
+        txs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bind_then_replay_reproduces() {
+        let mut p = Persist::default();
+        p.bind("disk", "/fast");
+        let txs = p.replay();
+        assert_eq!(txs.len(), 1);
+        assert_eq!(txs[0].ops.len(), 1);
+    }
+
+    #[test]
+    fn bind_is_idempotent_by_name() {
+        let mut p = Persist::default();
+        p.bind("disk", "/slow");
+        p.bind("disk", "/fast");
+        assert_eq!(p.bindings.len(), 1);
+        assert_eq!(p.bindings[0].value, "/fast");
+    }
+
+    #[test]
+    fn assert_records_rule() {
+        let mut p = Persist::default();
+        p.assert("backup must succeed");
+        assert_eq!(p.assertions.len(), 1);
+        assert_eq!(p.replay().len(), 1);
+    }
+}
