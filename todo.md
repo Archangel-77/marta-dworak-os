@@ -251,3 +251,181 @@ end-to-end OS compliance. Each task keeps `cargo test` and the harness green.
       floor to the target disk; USB source stays byte-identical. `check-os.sh`
       on the USB-installed disk: 12/12 PASS (BIOS + UEFI, live qwen2.5:0.5b
       resolution, model-absent queueing).
+
+## Suggested roadmap (2026-12-28)
+
+Priority: **P0** = do before public release, **P1** = core product polish,
+**P2** = nice-to-have / ecosystem.
+
+### 1. Safety and real-world readiness
+
+- [ ] **1.1 [P0] Physical hardware validation run.**
+      Flash `marta-usb.img` to a real USB stick on a spare x86-64 PC (BIOS and
+      UEFI, Secure Boot off), run [HARDWARE_TEST.md](HARDWARE_TEST.md), capture
+      `marta-doctor | tee /tmp/marta-doctor.txt`, `lspci -nn`, `lsblk`, `uname -a`.
+      Acceptance: 0 doctor failures; login, model resolution, reboot persistence
+      verified; report checked into `docs/hardware-reports/` (redact serials).
+- [ ] **1.2 [P0] Hardware compatibility matrix.**
+      Document tested chipsets/storage/NIC/GPU combos, BIOS/UEFI modes, laptops
+      vs desktops, known failures and minimum RAM/disk. Link from README and
+      HARDWARE_TEST.md.
+- [ ] **1.3 [P0] Safer installer target selection.**
+      Replace auto-pick-first-disk with a reviewed target flow: enumerate whole
+      internal disks with size/model, show them on tty1/serial, require explicit
+      confirmation when >1 candidate, keep boot USB excluded, support
+      `marta.target=/dev/...` and `marta.yes=1` unattended, refuse disks <8 GB,
+      refuse the USB source by whole-disk identity, and log chosen target.
+      Tests in QEMU: zero disks, one disk, two disks, USB source + internal disk,
+      explicit target override.
+- [ ] **1.4 [P0] Installer preflight and failure recovery.**
+      Check target writability and size, verify decompressed image checksum or
+      gzip integrity, clean failure message on partial write, optional
+      re-run/retry, do not power off on failure. Add QEMU test that removes
+      payload mid-write or uses a too-small disk.
+- [ ] **1.5 [P0] CI pipeline.**
+      GitHub Actions: `cargo test` (unit + CLI + model-flow), `cargo run --bin
+      harness`, `cargo clippy -- -D warnings`, `cargo fmt --check`, `bash -n` and
+      shellcheck on scripts, and a QEMU TCG boot smoke test (`check-os.sh` with
+      KVM optional). Cache cargo; fail clearly on boot failures.
+- [ ] **1.6 [P0] Release workflow and checksums.**
+      Tagged release builds `marta.iso`, `marta-usb.img`, `SHA256SUMS`,
+      changelog/release notes; document writing USB on Windows/Linux/macOS.
+      Optionally add GPG signing key/documentation.
+- [ ] **1.7 [P1] Secure Boot path.**
+      Document Secure Boot disable clearly, and/or provide signed GRUB/shim
+      build instructions + MOK enrollment guide; add Secure Boot check to
+      `marta-doctor` and HARDWARE_TEST expected output.
+- [ ] **1.8 [P1] Installer boot menu / recovery entry.**
+      Add a GRUB entry to boot the installed floor from ISO/USB? At minimum
+      document recovery shell access on serial/tty1 and how to reinstall.
+
+### 2. Language interface experience
+
+- [ ] **2.1 [P1] Auto-start interactive Marta session on tty1.**
+      Add a systemd unit (`marta-console.service`) that starts the language loop
+      on tty1 after multi-user, keeping ttyS0/passwordless recovery untouched.
+      Must not break getty/serial login; test Ctrl-C/exit returns to login or
+      restarts; verify in `check-os.sh` and HARDWARE_TEST.
+- [ ] **2.2 [P1] Unified `marta` conversation UX.**
+      Make the default `marta` command a clean interactive loop: prompt, clear
+      `acted / refused / rolled back / queued / asking` states, short recent
+      history, Ctrl-D exits cleanly. Current direct loop reads stdin; daemon
+      also polls queue. Define one path (CLI -> daemon IPC or direct) and avoid
+      duplicate processors.
+- [ ] **2.3 [P1] CLI ↔ daemon IPC.**
+      Replace/augment queue file polling with a local Unix socket/FIFO request
+      channel so `marta` receives per-utterance results, supports cancellation,
+      and reports daemon availability. Keep `queue.jsonl` as durable backlog;
+      add concurrency tests (one transaction at a time).
+- [ ] **2.4 [P1] Session identity and status.**
+      Show active person, effective mode, model tier, queue depth, and
+      hardware tier at prompt/startup; `marta status` one-shot summary. Prevent
+      model startup delay from looking like a hang.
+- [ ] **2.5 [P2] Optional local voice layer.**
+      Add an opt-in package/flag (not default) for local STT/TTS using on-box
+      models; wake or push-to-talk; microphone permission handling; text mode
+      remains canonical; never send audio off-box; document privacy.
+- [ ] **2.6 [P2] Language session transcript / logs.**
+      Optional user-visible transcript in journal or `/var/log/marta/session`;
+      allow export and redaction; no cloud telemetry.
+
+### 3. Model and GPU polish
+
+- [ ] **3.1 [P1] `marta model status` with backend diagnostics.**
+      Extend `marta model list` to show selected model, effective/requested mode,
+      Vulkan/CUDA/CPU backend presence, GPU device names/VRAM if available,
+      model file digests/sizes, and whether full-model fallback is active.
+      Add `marta-doctor` parity and tests/mocks.
+- [ ] **3.2 [P1] Real Intel/AMD/NVIDIA GPU validation.**
+      On physical hardware verify `vulkaninfo --summary`, ollama GPU discovery,
+      and model load/response via Vulkan (Intel/AMD/NVK). Document install of
+      proprietary NVIDIA driver and optional CUDA runner
+      (`MARTA_CUDA=cuda_v12`/`cuda_v13`). Test automatic CPU fallback when GPU
+      driver fails.
+- [ ] **3.3 [P1] Full 7B model UX.**
+      Improve `marta model full`: progress, disk/RAM preflight (7B needs ~6+ GB
+      usable RAM/VRAM), cancel/resume, offline import from USB path
+      (`marta model import <file>`), checksum verify, clear error if no network.
+      Document optional `MARTA_FULL_MODEL=1` build/bundle path.
+- [ ] **3.4 [P1] Model resource guards.**
+      Configure systemd/ollama memory limits and timeouts for low-RAM machines;
+      avoid OOM killing the desktop/server; log model load failures in journal.
+- [ ] **3.5 [P2] Model selection transparency.**
+      Add `marta why-model` / status detail explaining hardware detection and
+      fallback decisions; persist last selection in journal provenance.
+
+### 4. Deeper SPEC constructs
+
+- [ ] **4.1 [P1] Resolve improvements.**
+      Content search (grep-like), recent files, common directory aliases
+      (“photos”, “logs”), ranking/ambiguity clarification, ignore `.git` and huge
+      binary trees; tests for description queries and no-match responses.
+- [ ] **4.2 [P1] Bind/Assert management.**
+      Add `marta bind list/show/set/unset` and `marta assert list/add/remove/test`
+      commands; replay status at boot; conflict/duplicate detection; tests for
+      persistence and boot replay. Keep journal as truth.
+- [ ] **4.3 [P1] Transact operations.**
+      Add rename/move, copy, append, chmod, and controlled recursive delete
+      (with explicit cost/confirmation); dry-run/preview command; path
+      containment tests for every op; atomic rollback tests for multi-op
+      transactions.
+- [ ] **4.4 [P1] Journal tools.**
+      Add `marta explain` (human-readable last transaction/diff), `marta
+      history [n]`, `marta verify`, `marta export <file>`, `marta import <file>`
+      (validated), and retention/prune command; human and JSON output; tests.
+- [ ] **4.5 [P1] Provenance and model context improvements.**
+      Include model name, confidence, effective mode, and variance in each
+      journal entry; show in `marta why`; test journal context boundedness.
+- [ ] **4.6 [P2] Preconditions language extension.**
+      Support `is_file:`, `is_dir:`, `size_lt:`, `sha256:` and expose them in
+      transact preview; tests.
+
+### 5. Resilience, upgrades, security
+
+- [ ] **5.1 [P1] A/B floor images and rollback.**
+      Partition/slot scheme with two root images (or versioned image stash),
+      boot selection, and `marta upgrade` switch + automatic rollback when new
+      slot fails health check within bounded window. Tests in QEMU with failed
+      slot.
+- [ ] **5.2 [P1] Watchdog health declaration.**
+      Define a boot health marker/service ordering (multi-user reached, daemon
+      active, journal reconciled); watchdog timer reverts to last known-good if
+      health not declared. Add failure-injection QEMU test.
+- [ ] **5.3 [P1] Multi-user login flow.**
+      Map login user to `MARTA_USER`/journal automatically; per-person
+      permissions on journal/config; test two users cannot read/overwrite each
+      other's binder/journal.
+- [ ] **5.4 [P2] Optional encryption.**
+      Document/implement LUKS full-disk or encrypted journal option; key
+      handling and recovery path; ensure no plain-text secret in image.
+- [ ] **5.5 [P2] Security hardening.**
+      Sandbox model subprocess (resource/user limits), restrict network by
+      default, symlink-race/safe-path fuzzing/property tests, audit dependencies
+      (`cargo audit` in CI), SECURITY.md disclosure policy.
+- [ ] **5.6 [P2] Transaction fuzzing.**
+      Add property/fuzz tests for Transaction digest, precondition parser, path
+      normalization, rollback invariants, journal torn-tail recovery.
+
+### 6. Docs, DX, and ecosystem
+
+- [ ] **6.1 [P1] Documentation set.**
+      Add `CONTRIBUTING.md`, `SECURITY.md`, `docs/architecture.md` (layer
+      diagram, invariants, journal format), `docs/commands.md` (marta CLI
+      reference), and demo session transcript. Update README quickstart.
+- [ ] **6.2 [P1] Issue/PR templates and release notes.**
+      Add GitHub issue templates (bug/hardware report/feature), PR template
+      with test checklist, CHANGELOG.md, versioning policy.
+- [ ] **6.3 [P2] Offline/air-gapped workflow.**
+      Document building ISO/USB/model bundle without internet; include
+      `make` or task runner targets for `test`, `floor`, `iso`, `usb`, `check`.
+- [ ] **6.4 [P2] ARM64/RISC-V build validation.**
+      Fix/verify `build-floor-machine.sh` arch package/QEMU naming and test
+      under QEMU ARM64/RISC-V (reduced vocabulary/model); document it.
+- [ ] **6.5 [P2] Optional front-end plugin boundary.**
+      Keep core language-only; if a GUI/voice/web front-end is ever added, put
+      it behind an optional local client protocol and ensure I1/I2/I3 remain
+      true without it.
+- [ ] **6.6 [P2] Performance and boot telemetry.**
+      Measure boot time, model load/latency, transaction latency, memory
+      footprint; report in `marta-doctor` or benchmark script; track regressions
+      in CI.
