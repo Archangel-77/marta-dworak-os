@@ -935,3 +935,277 @@ build.
       Extend `scripts/benchmark.sh`/CI baseline to cover Plasma/SDDM boot time,
       memory/footprint with Chrome/Thunderbird/LibreOffice, and voice latency;
       track regressions.
+
+### Full WSL2 test plan (2026-12-29)
+
+Goal: exercise everything possible without installing on bare metal, using a
+WSL2 Debian 13 host + QEMU (the project's documented build/test path in
+[docs/building.md](docs/building.md)). Docker is **not** used for these: it
+shares the host kernel, so GRUB/UEFI/initrd/systemd/installer/Plasma boot
+tests are impossible there. All W-tasks are host/QEMU-only and do not close
+the physical gates **1.1, 3.2, C1, C2, SEC4**, which still need real hardware.
+
+#### Environment setup
+
+- [x] **[NEXT-BATCH]** **W1 [P0] Recreate the WSL2 Debian test host.**
+      `wsl -l -v` currently shows only `docker-desktop`. Install/register a
+      Debian 13 (trixie) WSL2 distro whose kernel matches the floor's
+      `6.12.*+deb13-amd64`; confirm `/etc/os-release` and `uname -r`.
+      Install host packages per `docs/building.md`: `debootstrap
+      qemu-system-x86 qemu-utils ovmf grub2-common grub-efi-amd64-bin
+      grub-pc-bin dosfstools mtools xorriso squashfs-tools busybox-static cpio
+      pigz shellcheck gcc libgtk-4-dev pkg-config`, plus Rust at
+      `/root/.cargo/bin`; `shim-signed`/`grub-efi-amd64-signed` are installed
+      by `build-floor.sh`.
+      Acceptance: `build-floor.sh` preflight passes, `cargo --version`,
+      `qemu-system-x86_64 --version`, `swtpm --version` all succeed.
+      Done 2026-12-29: imported Debian 13.8 as WSL2 distro `marta-builder`
+      from the `debian:13` rootfs (`wsl --import`); installed host packages
+      (and added missing `zstd` to `docs/building.md`), Rust 1.101.0 via
+      rustup, `linux-image-amd64` (6.12.122+deb13-amd64), Ollama 0.40.26 and
+      pulled `qwen2.5:0.5b` (380 MB). Finding: a host without Ollama builds a
+      floor with no `ollama.service`; `marta-daemon.service` then fails
+      `ReadWritePaths=/root/.ollama` namespace setup and never starts, so
+      host Ollama + model is a build prerequisite (documented in
+      `docs/building.md`).
+- [x] **[NEXT-BATCH]** **W2 [P0] Enable nested virtualization (KVM).**
+      No `.wslconfig` exists and `/dev/kvm` is absent today. Add
+      `[wsl2]` / `nestedVirtualization=true` to `%USERPROFILE%\.wslconfig`,
+      run `wsl --shutdown`, then confirm `[ -w /dev/kvm ]` and a
+      `qemu-system-x86_64 -enable-kvm -cpu host` probe in WSL.
+      Acceptance: `check-os.sh` auto-selects KVM (no `MARTA_QEMU_TCG=1`);
+      if KVM is unavailable, record that and use `MARTA_QEMU_TCG=1` with
+      longer timeouts.
+      Result 2026-12-29: tried `nestedVirtualization=true` + `wsl --shutdown`;
+      WSL 3.0.5.0 reported `Failed to detect nested virtualization support,
+      error: ERROR_INVALID_DATA` and `/dev/kvm` remained absent on this
+      Windows 11 24H2 / Ryzen 5900X host (Oct 2026 CU KB5127648 regression,
+      microsoft/WSL#41917). All QEMU runs used `MARTA_QEMU_TCG=1` (floor boot
+      ~3.5 min, full `check-os.sh` ~5 min).
+      KVM resolved 2026-12-29: after upgrading the host to Windows 11 26H2
+      (build 26300.10251) `svm` is exposed (24) and
+      `Hyper-V: Nested features: 0x4a0000`; in `marta-builder` enabled
+      `systemd` via `/etc/wsl.conf` and `kvm_amd` via
+      `/etc/modules-load.d/marta-kvm.conf` → `systemd` running, `/dev/kvm`
+      (10:232) present, `qemu-system-x86_64 -accel kvm -cpu host` works.
+      Re-ran `./check-os.sh` without TCG: **66 passed, 0 failed** in ~1 min
+      (BIOS + UEFI) — future rebuilds/checks use KVM automatically.
+
+#### Host and image build
+
+- [x] **[NEXT-BATCH]** **W3 [P0] Host-side test gate.**
+      In WSL: `cargo fmt --check`, `cargo clippy --all-targets -- -D
+      warnings`, `cargo test` (debug + release), `cargo run --bin harness`,
+      GTK4 compile of `gui/marta-gui.c` with `-Wall -Wextra`, `bash -n`/`sh
+      -n` and `shellcheck -S warning` on all scripts, JSON/unit validators.
+      Acceptance: all green; record test counts.
+      Passed 2026-12-29: fmt/clippy clean; `cargo test` 52 (42 lib + 6 CLI +
+      4 model-flow) debug and release; harness ALL PASS; GTK4 compile
+      (`-Wall -Wextra`) clean; `bash -n`/`sh -n` and Python compile clean;
+      benchmark save/check pass; daemon IPC ping/action/queue/cancel,
+      `actions.log` 0600, `marta status`/`update status`/`firewall status`,
+      mock `marta-backup` subcommands, `marta-reset` help/recovery/refusal,
+      `release.sh` fake artifacts + manifest + `marta-verify-release`
+      valid/tampered all pass. Pre-existing repo issues noted:
+      `shellcheck -S warning` reports 5 warnings (build-floor.sh SC2010/SC2046,
+      build-iso.sh SC2010, marta-backup SC1090, sb-lib.sh SC2034; CI uses
+      `-S error`); tracked CRLF in `.gitignore`, `PERSONA.md`, `SPEC.md`,
+      `tx/Cargo.toml`, `tx/src/ipc.rs`; git index stores scripts as 100644
+      (needed `chmod +x` in the WSL checkout to run `./build-floor.sh`).
+- [x] **[NEXT-BATCH]** **W4 [P0] Rebuild all images in WSL2.**
+      `./build-floor.sh` → `./build-iso.sh` → `./build-usb.sh` (add
+      `MARTA_VOICE=1` plus local STT/TTS paths for the voice layer; apt/Chrome
+      caches under `/var/cache/marta-apt`). Confirm fresh
+      `/opt/marta/{floor.raw,marta.iso,marta-usb.img}`, sizes, and no bare
+      metal involved; copy USB image to repo root if the prior workflow did.
+      Acceptance: all three artifacts produced from current source.
+      Done 2026-12-29: rebuilt with host Ollama + qwen2.5:0.5b:
+      `/opt/marta/floor.raw` 8.0G (kernel 6.12.122+deb13-amd64),
+      `/opt/marta/marta.iso` 3.0G, `/opt/marta/marta-usb.img` 3.1G.
+      `build-iso.sh` needs host `zstd` (documented in `docs/building.md`).
+      Images built without `MARTA_VOICE=1` (matches default build).
+- [x] **[NEXT-BATCH]** **W5 [P0] Automated QEMU check-os.sh suite.**
+      Run `./check-os.sh` (BIOS SeaBIOS + UEFI OVMF, overlay only) and
+      require zero failures (48+ checks); extend `check-os.sh` with assertions
+      for any new shippable behavior in this batch.
+      Acceptance: pass count recorded; source images unchanged (hash check).
+      Done 2026-12-29: `MARTA_QEMU_TCG=1 ./check-os.sh` →
+      **66 passed, 0 failed** (BIOS + UEFI) after the floor was rebuilt with
+      host Ollama/model. First run without them was 54/66 (daemon, ollama,
+      health, socket, doctor, model, actions, watchdog assertions failed).
+- [ ] **[NEXT-BATCH]** **W6 [P1] Installer/recovery QEMU scenarios.**
+      Re-run 1.3/1.4 coverage: zero disks, one disk, two disks, USB source +
+      internal disk, explicit `marta.target=`, `marta.yes=1`, disk <8 GB
+      refusal, rejected/missing payload mid-write, serial/tty1 recovery shell,
+      no power-off on failure.
+      Acceptance: each scenario behaves as specified and logs the chosen target.
+      Status 2026-12-29 (QEMU TCG, shipped ISO kernel/initrd booted directly
+      with `-append console=ttyS0`): zero disks → "no internal disk >= 8 GiB";
+      4 GiB disk → same refusal; `marta.target=/dev/vda` with only 4 GiB disk →
+      refusal; two 10 GiB disks → numbered list + prompt, `q` → "Aborted;
+      nothing written"; USB source (`marta-usb.img` via usb-storage) + 10 GiB
+      internal disk → only `/dev/vda` listed, USB image sha256 unchanged;
+      `marta.target=/dev/vda marta.yes=1` → checksum verified, payload written
+      ("done. Remove the ISO and reboot."), target root contains
+      `/usr/local/bin/marta`, `marta-daemon` and `/boot/kver`
+      `6.12.122+deb13-amd64`. Not yet re-run in this pass: missing/rejected
+      payload mid-write, interactive YES confirmation, boot of this installed
+      target disk (check-os.sh covers the floor image).
+- [x] **[NEXT-BATCH]** **W7 [P1] Secure Boot and TPM in QEMU.**
+      Validate `MARTA_SB_MODE=auto` (Debian Microsoft-signed shim/GRUB/kernel,
+      factory keys, OVMF q35+SMM), custom-key and shim/MOK modes for both
+      installer ISO and floor boot; re-run `swtpm` TPM2 PCR7
+      encrypt/unlock/reboot/read-back plus `marta-doctor` 0 failures.
+      Note: physical Secure Boot enrollment/TPM remains SEC4.
+      Acceptance: all QEMU Secure Boot/TPM paths verified on rebuilt images.
+      Verified 2026-12-29 (QEMU TCG): auto SB floor boot with
+      `OVMF_CODE_4M.secboot.fd` + `OVMF_VARS_4M.ms.fd` (`q35,smm=on`) reaches
+      "Genesis login:" with "EFI stub: UEFI Secure Boot is enabled." and
+      "Kernel is locked down from EFI Secure Boot"; installer ISO with the
+      same firmware shows the signed GRUB menu and boots the kernel. swtpm
+      TPM2: `marta tpm status` shows device present; `marta tpm encrypt
+      --recovery-key-file` prints "TPM-bound LUKS state configured ...
+      PCRs=7 ... recovery passphrase keyslot retained", updates crypttab/fstab;
+      after reboot `/dev/mapper/marta-state` auto-unlocks on `/var/lib/marta`
+      and the written marker reads back (`TPMTEST=one`). check-os.sh reports
+      `marta-doctor` 0 fail. Custom-key/shim-MOK layouts were not rebuilt in
+      this pass (previously verified in OVMF); physical enrollment stays SEC4.
+
+#### Desktop, apps, and feature verification in VM
+
+- [ ] **[NEXT-BATCH]** **W8 [P1] A5 desktop apps check in QEMU graphical VM.**
+      Boot the installed disk with QEMU user-mode NIC + graphical display/VNC:
+      Thunderbird account setup dialog, Chrome launch + Google sign-in page
+      (complete an interactive login), Haruna opening a YouTube/Twitch URL via
+      yt-dlp with playback. Close A5 if it passes.
+      Acceptance: results (pass/fail per app) recorded; A5 marked done.
+      Status: not started — requires interactive graphical desktop input
+      (Chrome Google sign-in, playback) that this headless WSL automation
+      cannot complete; install/app binaries are covered by check-os.sh.
+- [ ] **[NEXT-BATCH]** **W9 [P1] LibreOffice check in QEMU graphical VM.**
+      Writer/Calc/Impress launch under Plasma, KDE file dialogs and Breeze
+      theme, Polish UI + `hunspell-pl`/`hyphen-pl`, DOCX/XLSX/PPTX round-trip.
+      Close L5 if it passes.
+      Acceptance: results recorded; L5 marked done.
+      Status: not started — interactive GUI check; bundled packages are
+      asserted installed by check-os.sh.
+- [ ] **[NEXT-BATCH]** **W10 [P1] C1 partial VM coverage.**
+      Cover everything C1 that does not need physical hardware: KDE daily
+      apps, MIME associations, PipeWire with dummy sink/source, exFAT/NTFS
+      via QEMU virtual USB, CUPS virtual/IPP printer, firewall
+      `marta firewall status`, `marta update status`, `marta-backup`
+      run/restore, `marta-reset`, Polish locale, help hub/persona; suspend/
+      battery/brightness best-effort only. Keep audio-mic, Bluetooth,
+      real printer/scanner, Wi-Fi/Bluetooth firmware, battery, suspend on the
+      physical C1 list.
+      Acceptance: VM pass/fail matrix appended to C1; only hardware-only
+      items remain open.
+      Status: partially covered by check-os.sh (services, apps, MIME, help,
+      GUI running, network/NetworkManager/resolved, firewall nftables, backup
+      installed). Not yet added: PipeWire dummy sink/source, exFAT/NTFS USB,
+      CUPS virtual printer, Polish locale rendering, marta-backup
+      run/restore inside the VM.
+- [ ] **[NEXT-BATCH]** **W11 [P1] SEC1 root/home LUKS implementation verification.**
+      Implement the remaining installer root/home LUKS + initramfs unlock +
+      recovery-key flow, then test in QEMU with `swtpm`/virtual disks: install,
+      reboot auto-unlock, wrong/missing key refusal, recovery key path, serial
+      rescue retained.
+      Acceptance: implementation tested end-to-end in QEMU; SEC1
+      implementation closed, physical TPM/firmware left to SEC4.
+      Status: not implemented yet. W7 verified the existing TPM-bound
+      `/var/lib/marta` LUKS flow (`marta tpm encrypt`, PCR7 enroll, reboot
+      auto-unlock, read-back); installer root/home LUKS + initramfs unlock is
+      still to be built.
+- [x] **[NEXT-BATCH]** **W12 [P2] ARM64/RISC-V under QEMU TCG.**
+      On a WSL/Ubuntu host run `build-floor-machine.sh` for `arm64` and
+      `riscv64` and boot the resulting image with `qemu-system-aarch64` /
+      `qemu-system-riscv64` (TCG, reduced model/vocabulary), checking login
+      and basic `marta` commands. Document timings and any TCG-only caveats;
+      this unblocks 6.4/CI2 without requiring a self-hosted runner (keep the
+      workflow option).
+      Acceptance: both architectures build + boot to login; results logged.
+      Done 2026-12-29: `build-floor-machine.sh` fixed for cross-builds
+      (debootstrap suite `trixie` instead of the arch name; `tar` rootfs copy
+      to tolerate `/var/log/journal` ACLs on ext2; per-arch serial console
+      `ttyAMA0` for arm64; kernel detection accepts `vmlinux-*` and creates
+      `/boot/vmlinuz` symlink). arm64 built (kernel 6.12.117+deb13-arm64,
+      8.0G image) and booted under `qemu-system-aarch64 -M virt -cpu
+      cortex-a72` TCG via `-kernel/-initrd` + `console=ttyAMA0`: login
+      reached, `uname -m` = aarch64, Debian 13.8. riscv64 built (kernel
+      6.12.117+deb13-riscv64, 8.0G image) and booted under
+      `qemu-system-riscv64 -M virt` TCG via `-kernel` (`vmlinux`) +
+      `-initrd` + `console=ttyS0`: login reached, `uname -m` = riscv64,
+      Debian 13.8. Caveats: `grub-efi-arm64-bin`/`grub-efi-riscv64-bin` are
+      not installable on the amd64 host, so both images skipped EFI GRUB
+      (WARN) and were booted directly with `-kernel`; the machine floor
+      ships systemd/kernel only (no `marta` binary/model), so "basic marta
+      commands" still need a full cross-built floor. Each cross build takes
+      ~5–7 min under qemu-user-static (register binfmt inside the same WSL
+      session via `/lib/systemd/systemd-binfmt`).
+- [ ] **[NEXT-BATCH]** **W13 [P2] Performance baseline from QEMU/KVM.**
+      Run `scripts/benchmark.sh --save-baseline docs/performance-baseline.txt`
+      in the Plasma VM (boot, RSS for Plasma/Chrome/Thunderbird/LibreOffice/
+      Haruna, optional `MARTA_BENCH_VOICE=1`) and verify the CI regression gate.
+      Acceptance: baseline file updated or intentionally unchanged with note.
+      Status: not run inside the VM; host-side benchmark smoke + baseline
+      check passed (W3).
+
+#### Wrap-up
+
+- [x] **[NEXT-BATCH]** **W14 [P1] Record WSL2 test evidence and boundaries.**
+      Append commands/results to this file and `docs/building.md`; state
+      explicitly which open items remain bare-metal-only (1.1, 3.2, C1
+      hardware part, SEC4 physical, C2 gate). Do not mark 1.1/3.2/C1/C2/SEC4
+      done from WSL2/QEMU evidence alone.
+      Acceptance: evidence log committed and remaining physical gates listed.
+      Done 2026-12-29: evidence recorded below; `docs/building.md` now lists
+      host `zstd` and the host Ollama + `qwen2.5:0.5b` prerequisite;
+      `build-floor-machine.sh` cross-build fixes recorded under W12.
+
+#### WSL2 test run evidence (2026-12-29)
+
+- Host: WSL 3.0.5.0, Windows 11 24H2 (26100), Debian 13.8 WSL2 distro
+  `marta-builder` imported from the `debian:13` rootfs; 24 vCPU, 32 GB RAM,
+  kernel 6.18.58.1-microsoft-standard-WSL2 (WSL kernel; Debian
+  `linux-image-amd64` 6.12.122+deb13-amd64 installed for the floor kernel
+  copy). No KVM at test time: `nestedVirtualization=true` failed with
+  `ERROR_INVALID_DATA` (KB5127648 AMD regression), so the runs below used
+  TCG (`MARTA_QEMU_TCG=1`). After upgrading the host to Windows 11 26H2
+  (26300.10251) and enabling `systemd` + `kvm_amd` autoload in
+  `marta-builder`, `/dev/kvm` works and `./check-os.sh` passed 66/66 under
+  KVM in ~1 min.
+- Host tooling: debootstrap, qemu-system-x86/qemu-utils, ovmf, swtpm,
+  grub-pc-bin/grub-efi-amd64-bin/grub2-common, shim-signed,
+  grub-efi-amd64-signed, dosfstools, mtools, xorriso, squashfs-tools,
+  busybox-static, cpio, pigz, zstd, sbsigntool, systemd-ukify, python3,
+  shellcheck, gcc/libgtk-4-dev, curl/gnupg, Rust 1.101.0 (rustup),
+  Ollama 0.40.26 + `qwen2.5:0.5b`.
+- Gate results: `cargo fmt --check`, `cargo clippy --all-targets -- -D
+  warnings` clean; `cargo test` 52/52 (debug + release; 42 lib + 6 CLI + 4
+  model-flow); harness ALL PASS; GTK4 compile clean; `bash -n`/`sh -n`
+  clean; benchmark smoke/check pass; daemon IPC, `actions.log` 0600,
+  read-only CLI, mock `marta-backup`, `marta-reset`, `release.sh` +
+  `marta-verify-release` valid/tampered all pass.
+- Images (rebuilt with host Ollama/model): `/opt/marta/floor.raw` 8.0G
+  (kernel 6.12.122+deb13-amd64), `marta.iso` 3.0G, `marta-usb.img` 3.1G.
+- `check-os.sh` (BIOS + UEFI, TCG): **66 passed, 0 failed**.
+- Installer (shipped ISO kernel/initrd, `-append console=ttyS0`): zero
+  disks / 4 GiB disk → refused; two disks → prompt + `q` abort; USB source +
+  internal disk → source skipped and USB image hash unchanged;
+  `marta.target=/dev/vda marta.yes=1` → full payload write, target contains
+  `marta`, `marta-daemon`, `kver` 6.12.122+deb13-amd64.
+- Secure Boot (OVMF `OVMF_CODE_4M.secboot.fd` + `OVMF_VARS_4M.ms.fd`,
+  `q35,smm=on`): floor boots to login with "UEFI Secure Boot is enabled" and
+  kernel lockdown; signed installer ISO shows GRUB menu and boots kernel.
+- swtpm TPM2: `marta tpm encrypt --recovery-key-file` enrolls PCR7, retains
+  recovery keyslot; after reboot `/dev/mapper/marta-state` auto-unlocks on
+  `/var/lib/marta` and data reads back; `marta tpm status` reports LUKS=true.
+- Cross-arch (TCG): arm64 and riscv64 `build-floor-machine.sh` images built
+  and booted to passwordless root login (`uname -m` aarch64 / riscv64,
+  Debian 13.8) via `-kernel/-initrd` (no EFI GRUB package on amd64 host; no
+  marta binary/model in the machine floor).
+- Still bare-metal-only / not covered here: **1.1** physical hardware run,
+  **3.2** real GPU validation, **C1** hardware parts (audio/mic, Bluetooth,
+  printer/scanner, Wi-Fi firmware, battery/suspend), **SEC4** physical
+  Secure Boot/MOK/TPM enrollment, **C2** final gate; plus interactive GUI
+  app checks (A5/L5) and SEC1 root/home LUKS implementation.

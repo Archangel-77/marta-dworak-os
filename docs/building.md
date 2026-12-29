@@ -9,8 +9,15 @@ Debian host) with the host kernel matching the floor's kernel package.
 sudo apt-get update
 sudo apt-get install -y debootstrap qemu-system-x86 qemu-utils ovmf \
   grub2-common grub-efi-amd64-bin grub-pc-bin dosfstools mtools xorriso \
-  squashfs-tools busybox-static cpio pigz
+  squashfs-tools busybox-static cpio pigz zstd
 ```
+
+The local model runtime and reduced model are copied from the build host:
+install Ollama (`/usr/local/bin/ollama` plus `/usr/local/lib/ollama`) and pull
+`qwen2.5:0.5b` into `/root/.ollama/models` or `/usr/share/ollama/.ollama/models`
+(or point `MARTA_OLLAMA_MODELS` at an existing store). Without it the floor
+still boots, but `ollama.service`, the daemon model checks, and
+`check-os.sh` model assertions fail.
 
 Rust is expected at `/root/.cargo/bin` (or on `PATH`); `build-floor.sh` always
 runs `cargo build --release` and fails the build if it fails. The default graphical layer
@@ -59,6 +66,38 @@ help) are enabled by default and can be skipped with `MARTA_EXTRAS=off`; see
   `MARTA_FLOOR_GZ_CACHE`). ISO staging lives under `/var/tmp`, not tmpfs.
 - **Incremental Rust binaries:** the Cargo cache in `tx/target` is reused;
   only changed crates are recompiled.
+
+## WSL2 GPU test profile
+
+`scripts/marta-wsl` runs the language layer on WSL2 with the Windows GPU
+(NVIDIA CUDA through `/dev/dxg` and `/usr/lib/wsl/lib`) without booting the
+OS image. It starts Ollama if needed, uses an isolated state root
+(`~/.local/state/marta-wsl` by default), and runs a `marta-daemon` plus the
+`marta` CLI against it:
+
+```bash
+./scripts/marta-wsl status     # GPU, Ollama, loaded model, daemon, mode/model
+./scripts/marta-wsl            # start the stack and open interactive `marta`
+./scripts/marta-wsl say "write the word hello into note.txt"
+./scripts/marta-wsl cli status # any marta subcommand
+./scripts/marta-wsl shell      # bash with the test env exported
+./scripts/marta-wsl gui        # GTK4 Marta shell window (WSLg)
+./scripts/marta-wsl env        # eval "$(./scripts/marta-wsl env)" for manual runs
+./scripts/marta-wsl stop       # stop daemon and the Ollama server it started
+./scripts/marta-wsl reset --yes
+```
+
+If the checkout did not preserve the executable bit, run
+`chmod +x scripts/marta-wsl` first (or invoke it with `bash`).
+
+The default profile uses the reduced tier (`qwen2.5:0.5b`, pulled
+automatically if missing); `--full` switches to `mode=normal` and uses
+`qwen2.5:7b-instruct-q4_K_M` when present (`--pull` downloads it), otherwise
+the binaries fall back to the reduced model. Requires Ollama installed on the
+WSL host (`curl -fsSL https://ollama.com/install.sh | sh`) and the Windows
+NVIDIA driver; `nvidia-smi` inside WSL confirms the GPU. Only this userspace
+language stack sees the WSL GPU — the full OS image in QEMU/KVM has no GPU
+passthrough and runs models on CPU.
 
 ## Secure Boot default
 

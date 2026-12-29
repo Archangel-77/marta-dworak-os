@@ -5,7 +5,9 @@ use marta_dworak_tx::ipc::{self, Request};
 use marta_dworak_tx::journal::{self, PersonJournals};
 use marta_dworak_tx::mode::Mode;
 use marta_dworak_tx::persist::Persist;
-use marta_dworak_tx::resolver::{effective_mode, find_match};
+use marta_dworak_tx::resolver::{
+    asks_for_name, effective_mode, find_match, is_conversational, parse_preferred_name,
+};
 use marta_dworak_tx::variance::VarianceLog;
 use marta_dworak_tx::{FileState, JournalEntry, Outcome, TxLayer};
 use sha2::{Digest, Sha256};
@@ -316,6 +318,35 @@ fn talk() {
             continue;
         }
         let context = journal_context(&txl);
+        if let Some(name) = parse_preferred_name(&utterance) {
+            match PersonJournals::set_person_name(&r, &name) {
+                Ok(()) => {
+                    let reply = format!("I will call you {name}.");
+                    println!("{reply}");
+                    append_session(&r, &utterance, &reply);
+                }
+                Err(e) => println!("I could not save that name: {e}"),
+            }
+            continue;
+        }
+        if asks_for_name(&utterance) {
+            let reply = match PersonJournals::configured_name(&r) {
+                Some(name) => format!("You are {name} — the one I love."),
+                None => "You have not told me your name yet. Say: call me <name>.".into(),
+            };
+            println!("{reply}");
+            append_session(&r, &utterance, &reply);
+            continue;
+        }
+        if is_conversational(&utterance) {
+            let user_name = PersonJournals::configured_name(&r);
+            let reply = resolver
+                .chat(&utterance, &context, user_name.as_deref())
+                .unwrap_or_else(|| "I could not answer that right now.".into());
+            println!("{reply}");
+            append_session(&r, &utterance, &reply);
+            continue;
+        }
         let p = match resolver.resolve_with_context(&utterance, &context) {
             Some(p) => p,
             None => {

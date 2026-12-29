@@ -52,6 +52,31 @@ impl PersonJournals {
         "marta".into()
     }
 
+    /// The `name=` preference from `<root>/wizard.conf`, if any.
+    pub fn configured_name(root: impl AsRef<Path>) -> Option<String> {
+        let conf = fs::read_to_string(root.as_ref().join("wizard.conf")).ok()?;
+        conf.lines()
+            .find_map(|l| l.strip_prefix("name=").map(|s| s.trim().to_string()))
+            .filter(|n| !n.is_empty())
+    }
+
+    /// Persist the human's preferred name in `<root>/wizard.conf`.
+    pub fn set_person_name(root: impl AsRef<Path>, name: &str) -> Result<(), String> {
+        let root = root.as_ref();
+        fs::create_dir_all(root).map_err(|e| e.to_string())?;
+        let path = root.join("wizard.conf");
+        let old = fs::read_to_string(&path).unwrap_or_default();
+        let mut lines: Vec<String> = old
+            .lines()
+            .filter(|l| !l.starts_with("name="))
+            .map(|l| l.to_string())
+            .collect();
+        lines.push(format!("name={name}"));
+        fs::write(&path, lines.join("\n") + "\n").map_err(|e| e.to_string())?;
+        let _ = fs::set_permissions(&path, fs::Permissions::from_mode(0o600));
+        Ok(())
+    }
+
     /// Journal path for the active/default person.
     pub fn default_path(root: impl AsRef<Path>) -> PathBuf {
         let root = root.as_ref();

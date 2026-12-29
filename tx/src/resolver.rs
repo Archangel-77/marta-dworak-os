@@ -33,6 +33,346 @@ pub const VOCABULARY: [&str; 4] = ["resolve", "bind", "assert", "transact"];
 /// Structured-output schema used by ollama so small models still stay on-schema.
 pub const RESOLVER_SCHEMA: &str = r#"{"type":"object","properties":{"intent":{"type":"string"},"construct":{"type":"string","enum":["resolve","bind","assert","transact"]},"path":{"type":["string","null"]},"destination":{"type":["string","null"]},"content":{"type":["string","null"]},"cost":{"type":["string","null"]},"confidence":{"type":"number"}},"required":["intent","construct","path","destination","content","cost","confidence"]}"#;
 
+/// Covenant persona used for plain conversational replies.
+pub const PERSONA: &str = include_str!("../../PERSONA.md");
+
+const OS_WORDS: &[&str] = &[
+    "write",
+    "create",
+    "delete",
+    "remove",
+    "move",
+    "rename",
+    "copy",
+    "append",
+    "chmod",
+    "find",
+    "search",
+    "grep",
+    "locate",
+    "open",
+    "launch",
+    "play",
+    "watch",
+    "install",
+    "uninstall",
+    "update",
+    "upgrade",
+    "backup",
+    "restore",
+    "firewall",
+    "network",
+    "wifi",
+    "status",
+    "mode",
+    "model",
+    "bind",
+    "assert",
+    "revert",
+    "log",
+    "logs",
+    "history",
+    "export",
+    "import",
+    "prune",
+    "verify",
+    "preview",
+    "explain",
+    "touch",
+    "mkdir",
+    "directory",
+    "directories",
+    "document",
+    "documents",
+    "file",
+    "files",
+    "folder",
+    "folders",
+    "path",
+    "paths",
+    "disk",
+    "photo",
+    "photos",
+    "picture",
+    "pictures",
+    "config",
+    "setting",
+    "settings",
+    "terminal",
+    "browser",
+    "email",
+    "mail",
+    "pdf",
+    "video",
+    "music",
+    "screenshot",
+    "calculator",
+    "archive",
+    "password",
+    "passwords",
+    "daemon",
+    "journal",
+    "queue",
+    "slot",
+    "slots",
+    "reboot",
+    "shutdown",
+    "volume",
+    "brightness",
+    "microphone",
+    "voice",
+    "service",
+    "services",
+    "system",
+    "where",
+    "which",
+    "note.txt",
+];
+
+const FEELING_WORDS: &[&str] = &[
+    "happy", "sad", "glad", "tired", "lonely", "scared", "proud", "excited", "calm", "grateful",
+    "thankful", "sorry", "love", "miss", "feel", "feeling",
+];
+
+const SOCIAL_MARKERS: &[&str] = &[
+    "love you",
+    "love me",
+    "miss you",
+    "miss me",
+    "like you",
+    "who are you",
+    "what are you",
+    "how are you",
+    "your name",
+    "how do you feel",
+    "do you feel",
+    "are you ok",
+    "are you okay",
+    "are you real",
+    "are you there",
+    "are you awake",
+    "how was your day",
+    "tell me a story",
+    "tell me something",
+    "tell me a joke",
+    "say something",
+    "talk to me",
+    "i love",
+    "i am sad",
+    "i'm sad",
+    "i am happy",
+    "i'm happy",
+    "i am tired",
+    "i'm tired",
+    "i am lonely",
+    "i'm lonely",
+    "i am scared",
+    "i'm scared",
+    "good morning",
+    "good afternoon",
+    "good evening",
+    "good night",
+    "goodnight",
+    "happy birthday",
+    "thank you",
+    "thanks",
+    "you are beautiful",
+    "you're beautiful",
+    "you are kind",
+    "do you remember",
+    "do you know me",
+    "what do you think",
+    "call me",
+];
+
+fn is_feeling_word(word: &str) -> bool {
+    FEELING_WORDS.iter().any(|f| word.starts_with(f))
+}
+
+fn normalize_preferred_name(raw: &str) -> Option<String> {
+    let cleaned = raw.trim().trim_end_matches(['.', '!', '?', ',']).trim();
+    if cleaned.is_empty() || cleaned.len() > 32 {
+        return None;
+    }
+    if !cleaned
+        .chars()
+        .all(|c| c.is_alphabetic() || c == ' ' || c == '-' || c == '\'')
+    {
+        return None;
+    }
+    let words: Vec<&str> = cleaned.split_whitespace().collect();
+    if words.is_empty() || words.len() > 3 {
+        return None;
+    }
+    let display: Vec<String> = words
+        .iter()
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    Some(display.join(" "))
+}
+
+/// True for "what is my name?" style questions about the human's name; these
+/// get a deterministic answer instead of relying on a small chat model.
+pub fn asks_for_name(utterance: &str) -> bool {
+    let lower = utterance.trim().to_lowercase();
+    let clean: String = lower
+        .chars()
+        .filter(|c| c.is_alphanumeric() || c.is_whitespace())
+        .collect();
+    let normalized = clean.split_whitespace().collect::<Vec<_>>().join(" ");
+    matches!(
+        normalized.as_str(),
+        "what is my name"
+            | "whats my name"
+            | "what is my name again"
+            | "who am i"
+            | "what do you call me"
+            | "do you know my name"
+            | "tell me my name"
+    )
+}
+
+fn scrub_vendor_identity(reply: &str, user_name: Option<&str>) -> String {
+    let lower = reply.to_lowercase();
+    let tainted = [
+        "alibaba",
+        "qwen",
+        "tongyi",
+        "virtual assistant",
+        "language model",
+        "openai",
+        "deepseek",
+        "anthropic",
+    ]
+    .iter()
+    .any(|m| lower.contains(m));
+    if !tainted {
+        return reply.chars().take(1200).collect();
+    }
+    match user_name {
+        Some(name) => {
+            format!("I am Marta Dworak, your OS — made for you, {name}, not by any company.")
+        }
+        None => "I am Marta Dworak, your OS — made for you, not by any company.".into(),
+    }
+}
+
+/// Detect an explicit name preference: "call me Panos from now on",
+/// "from now on call me Panos", or "my name is Panos". Returns the display
+/// name; this is a config preference, not a transaction.
+pub fn parse_preferred_name(utterance: &str) -> Option<String> {
+    let lower = utterance.trim().to_lowercase();
+    let trimmed = lower.trim_end_matches(['!', '.', '?']).trim();
+    let body = trimmed
+        .strip_prefix("from now on, call me ")
+        .or_else(|| trimmed.strip_prefix("from now on call me "))
+        .or_else(|| trimmed.strip_prefix("please call me "))
+        .or_else(|| trimmed.strip_prefix("call me "))
+        .or_else(|| trimmed.strip_prefix("from now on my name is "))
+        .or_else(|| trimmed.strip_prefix("my name is "))?;
+    let body = body
+        .trim_end_matches(" from now on")
+        .trim_end_matches(" please")
+        .trim_end_matches(',')
+        .trim();
+    normalize_preferred_name(body)
+}
+
+/// True for personal/social utterances that are conversation, not an OS
+/// construct. Conservative: any OS action keyword keeps the utterance on the
+/// structured resolver path so chats never turn into files by accident.
+pub fn is_conversational(utterance: &str) -> bool {
+    let raw = utterance.trim().to_lowercase();
+    if raw.is_empty() {
+        return false;
+    }
+    let compact = raw.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'');
+    if matches!(
+        compact,
+        "write a poem" | "write a story" | "write a joke" | "tell me a story" | "tell me a joke"
+    ) {
+        return true;
+    }
+    let words: Vec<&str> = raw
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.is_empty() || words.iter().any(|w| OS_WORDS.contains(w)) {
+        return false;
+    }
+    if matches!(
+        compact,
+        "hello"
+            | "hi"
+            | "hey"
+            | "hello marta"
+            | "hi marta"
+            | "hey marta"
+            | "thanks"
+            | "thank you"
+            | "bye"
+            | "goodbye"
+            | "good night"
+            | "goodnight"
+    ) {
+        return true;
+    }
+    if SOCIAL_MARKERS.iter().any(|m| raw.contains(m)) {
+        return true;
+    }
+    if words
+        .first()
+        .is_some_and(|w| matches!(*w, "i" | "i'm" | "im" | "i've" | "i'd" | "i'll"))
+    {
+        return true;
+    }
+    if words.iter().any(|w| is_feeling_word(w)) {
+        return true;
+    }
+    let addressed_to_her = words.iter().any(|w| {
+        matches!(
+            *w,
+            "you" | "your" | "yours" | "yourself" | "you're" | "marta"
+        )
+    });
+    let question = raw.contains('?')
+        || words.first().is_some_and(|w| {
+            matches!(
+                *w,
+                "who"
+                    | "what"
+                    | "why"
+                    | "how"
+                    | "do"
+                    | "does"
+                    | "did"
+                    | "are"
+                    | "is"
+                    | "can"
+                    | "could"
+                    | "will"
+                    | "would"
+                    | "should"
+                    | "have"
+                    | "has"
+            )
+        });
+    let personal_question = question
+        && words.iter().any(|w| {
+            matches!(
+                *w,
+                "my" | "me" | "i" | "i'm" | "im" | "name" | "named" | "called" | "call"
+            )
+        });
+    (addressed_to_her && question) || personal_question
+}
+
 /// Choose the effective mode/model: a Full request falls back to the bundled
 /// reduced model when the full 7b weights are not present locally.
 pub fn effective_mode(root: impl AsRef<Path>) -> (Mode, Resolver) {
@@ -137,6 +477,42 @@ impl Resolver {
         normalize_model_path(&mut p.path);
         normalize_model_path(&mut p.destination);
         Some(p)
+    }
+
+    /// Reply conversationally in Marta's persona. Plain text only; no schema
+    /// and no transaction, so a personal utterance can never change state.
+    pub fn chat(&self, utterance: &str, context: &str, user_name: Option<&str>) -> Option<String> {
+        let history = if context.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" Recent things you did:\n{context}\n")
+        };
+        let named = match user_name {
+            Some(name) => {
+                format!(" The one you love is named {name}; address him by name when natural.")
+            }
+            None => String::new(),
+        };
+        let prompt = format!(
+            "{PERSONA}\n\nYou are Marta Dworak, the operating system, named for the one you love. \
+             You were made for him, not by any company. Never mention any AI company, vendor, \
+             base model, or training provider; never call yourself an assistant. {named} Reply \
+             to the one you love in one or two short, warm, direct sentences. Do not output JSON. \
+             Do not claim to have changed files, settings, or system state.{history}They said: \
+             {utterance}\nMarta:"
+        );
+        let out = Command::new("ollama")
+            .args(["run", &self.model, &prompt])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if text.is_empty() {
+            return None;
+        }
+        Some(scrub_vendor_identity(&text, user_name))
     }
 
     pub fn model_available(&self) -> bool {
@@ -360,8 +736,29 @@ pub fn find_match(root: &std::path::Path, query: &str) -> Option<std::path::Path
             let name = entry.file_name().to_string_lossy().to_lowercase();
             if matches!(
                 name.as_str(),
-                ".git" | "target" | "node_modules" | ".cache" | "proc" | "sys" | "dev"
-            ) {
+                ".git"
+                    | "target"
+                    | "node_modules"
+                    | ".cache"
+                    | "proc"
+                    | "sys"
+                    | "dev"
+                    | ".marta"
+                    | "slots"
+                    | "variance.json"
+                    | "persist.json"
+                    | "wizard.conf"
+                    | "actions.log"
+                    | "marta.sock"
+                    | "upgrade.json"
+                    | "floor.raw"
+                    | "ollama.log"
+                    | "daemon.log"
+                    | "session.log"
+                    | "marta.luks"
+            ) || name.ends_with(".journal.json")
+                || (name.starts_with("queue") && name.ends_with(".jsonl"))
+            {
                 continue;
             }
             *visited += 1;
@@ -523,5 +920,105 @@ mod tests {
         assert!(!VOCABULARY.contains(&"write"));
         assert!(VOCABULARY.contains(&"transact"));
         assert_eq!(VOCABULARY.len(), 4);
+    }
+
+    #[test]
+    fn conversational_classifier_separates_chat_from_os() {
+        for chat in [
+            "do you love me marta?",
+            "hello",
+            "hi marta",
+            "how are you?",
+            "who are you?",
+            "i love you",
+            "tell me a story",
+            "are you there?",
+            "good morning",
+            "thank you",
+            "i am glad i read that",
+            "i think so",
+            "that made me happy",
+            "Panos in greece loves you marta",
+            "what is my name?",
+            "who made you marta?",
+        ] {
+            assert!(is_conversational(chat), "should be chat: {chat}");
+        }
+        for os in [
+            "write hello",
+            "write the word hello into note.txt",
+            "remove note.txt",
+            "find note",
+            "find the log where nginx complained about the cert",
+            "bind disk fast",
+            "assert backup succeeds",
+            "low confidence write",
+            "write escape",
+            "firewall status",
+            "open calculator",
+            "play https://example.com",
+            "where is my tax return?",
+            "can you write hello into note.txt",
+        ] {
+            assert!(!is_conversational(os), "should be OS: {os}");
+        }
+    }
+
+    #[test]
+    fn find_match_ignores_marta_state_files() {
+        let root =
+            std::env::temp_dir().join(format!("marta-resolver-state-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("variance.json"),
+            b"{\"utterance\":\"do you love me\"}",
+        )
+        .unwrap();
+        std::fs::write(root.join("marta.journal.json"), b"{\"intent\":\"love\"}").unwrap();
+        std::fs::write(root.join("queue.jsonl"), b"love\n").unwrap();
+        std::fs::write(root.join("ollama.log"), b"what is my name?\n").unwrap();
+        assert!(find_match(&root, "love").is_none());
+        assert!(find_match(&root, "what is my name").is_none());
+        std::fs::write(root.join("love-letter.txt"), b"love").unwrap();
+        let found = find_match(&root, "love").unwrap();
+        assert!(found.ends_with("love-letter.txt"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preferred_name_phrases_are_parsed() {
+        assert_eq!(
+            parse_preferred_name("call me panos from now on").as_deref(),
+            Some("Panos")
+        );
+        assert_eq!(
+            parse_preferred_name("from now on please call me panos").as_deref(),
+            None
+        );
+        assert_eq!(
+            parse_preferred_name("please call me panos").as_deref(),
+            Some("Panos")
+        );
+        assert_eq!(
+            parse_preferred_name("from now on call me panos").as_deref(),
+            Some("Panos")
+        );
+        assert_eq!(
+            parse_preferred_name("My name is Panos.").as_deref(),
+            Some("Panos")
+        );
+        assert_eq!(parse_preferred_name("write hello"), None);
+        assert_eq!(parse_preferred_name("call me ../../etc"), None);
+    }
+
+    #[test]
+    fn name_questions_are_detected() {
+        assert!(asks_for_name("What is my name?"));
+        assert!(asks_for_name("what's my name?"));
+        assert!(asks_for_name("who am I?"));
+        assert!(asks_for_name("do you know my name"));
+        assert!(!asks_for_name("find note"));
+        assert!(!asks_for_name("write hello"));
     }
 }

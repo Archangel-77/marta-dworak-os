@@ -1,0 +1,496 @@
+#!/usr/bin/env bash
+# marta-wsl — WSL2 GPU test profile for the Marta Dworak OS language layer.
+#
+# Runs the GPU-backed Ollama from the Windows driver (CUDA via /dev/dxg), a
+# marta-daemon and the marta CLI against an isolated state root so the
+# language layer can be exercised on WSL2 without booting the OS image.
+# This is a developer/test helper; it is not installed into the floor image.
+set -euo pipefail
+
+REPO_DIR=$(cd "$(dirname "$0")/.." && pwd)
+ROOT=${MARTA_WSL_ROOT:-$HOME/.local/state/marta-wsl}
+HOST=${OLLAMA_HOST:-127.0.0.1:11434}
+REDUCED_MODEL=qwen2.5:0.5b
+FULL_MODEL=qwen2.5:7b-instruct-q4_K_M
+BIN_DIR=${MARTA_WSL_BIN_DIR:-$REPO_DIR/tx/target/release}
+SOC="$ROOT/marta.sock"
+FULL=0
+PULL=0
+case "$HOST" in
+  http://*|https://*) API=$HOST ;;
+  *) API="http://$HOST" ;;
+esac
+case ":$PATH:" in
+  *":/usr/local/bin:"*) ;;
+  *) PATH="$PATH:/usr/local/bin" ;;
+esac
+export PATH
+
+usage() {
+  cat <<'EOF'
+usage: marta-wsl [--full] [--pull] COMMAND
+
+Runs the Marta language layer on WSL2 with the Windows GPU (NVIDIA CUDA).
+
+Commands:
+  talk            start the stack and open the interactive marta prompt (default)
+  say TEXT...     start the stack and send one utterance to the daemon
+  cli ARGS...     start the stack and run `marta ARGS...` (e.g. status, log)
+  shell           start the stack and open bash with the test env exported
+  gui             start the stack and open the GTK4 Marta shell (WSLg window)
+  up              start Ollama (if needed), daemon and prepare the test root
+  status          show GPU, Ollama, daemon, mode/model and journal summary
+  env             print export lines for manual use: eval "$(marta-wsl env)"
+  stop            stop the daemon and the Ollama server started by this script
+  reset --yes     stop and delete the isolated test root
+  help            this text
+
+Flags:
+  --full          use the full tier (mode=normal); requires
+                  qwen2.5:7b-instruct-q4_K_M, otherwise falls back to reduced
+  --pull          allow pulling a missing model (including the 7B full model)
+
+Environment:
+  MARTA_WSL_ROOT      test state root (default: ~/.local/state/marta-wsl)
+  OLLAMA_HOST         Ollama endpoint (default: 127.0.0.1:11434)
+  MARTA_WSL_BIN_DIR   prebuilt release binaries (default: tx/target/release)
+  MARTA_WSL_REBUILD=1 force `cargo build --release` before starting
+EOF
+}
+
+warn() { echo "marta-wsl: $*" >&2; }
+
+nvidia_smi() {
+  if [ -x /usr/lib/wsl/lib/nvidia-smi ]; then
+    /usr/lib/wsl/lib/nvidia-smi "$@"
+  elif command -v nvidia-smi >/dev/null 2>&1; then
+    nvidia-smi "$@"
+  else
+    return 1
+  fi
+}
+
+gpu_line() {
+  nvidia_smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>/dev/null | head -n 1 || true
+}
+
+check_gpu() {
+  if ! grep -qi microsoft /proc/version 2>/dev/null; then
+    warn "not running under WSL; the GPU CUDA passthrough profile targets WSL2"
+  fi
+  if [ ! -e /dev/dxg ] && [ ! -e /dev/nvidia0 ] && [ ! -e /dev/kfd ] && [ ! -e /dev/dri/renderD128 ]; then
+    warn "no WSL GPU device visible (/dev/dxg, /dev/nvidia0, /dev/kfd, /dev/dri/renderD128); Ollama will fall back to CPU"
+  fi
+}
+
+ollama_reachable() {
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS --max-time 2 "$API/api/version" >/dev/null 2>&1
+  else
+    OLLAMA_HOST="$HOST" ollama list >/dev/null 2>&1
+  fi
+}
+
+model_present() {
+  OLLAMA_HOST="$HOST" ollama list 2>/dev/null | awk 'NR>1 {print $1}' | grep -qx "$1"
+}
+
+start_ollama() {
+  if ollama_reachable; then
+    return 0
+  fi
+  if ! command -v ollama >/dev/null 2>&1; then
+    warn "ollama not found; install it first (for example: curl -fsSL https://ollama.com/install.sh | sh)"
+    exit 1
+  fi
+  mkdir -p "$ROOT"
+  if [ -f "$ROOT/ollama.pid" ] && kill -0 "$(cat "$ROOT/ollama.pid")" 2>/dev/null; then
+    :
+  else
+    (
+      HOME="${HOME:-/root}" OLLAMA_HOST="$HOST" nohup ollama serve >> "$ROOT/ollama.log" 2>&1 &
+      echo $! > "$ROOT/ollama.pid"
+    )
+  fi
+  local i=0
+  while [ "$i" -lt 100 ]; do
+    if ollama_reachable; then
+      echo "marta-wsl: started Ollama at $API (log: $ROOT/ollama.log)"
+      return 0
+    fi
+    sleep 0.2
+    i=$((i + 1))
+  done
+  warn "Ollama did not become reachable at $API"
+  tail -n 5 "$ROOT/ollama.log" >&2 || true
+  exit 1
+}
+
+ensure_model() {
+  local model=$1 allow_pull=${2:-1}
+  if model_present "$model"; then
+    return 0
+  fi
+  if [ "$allow_pull" = 1 ] || [ "$PULL" = 1 ]; then
+    echo "marta-wsl: pulling $model ..."
+    if ! OLLAMA_HOST="$HOST" ollama pull "$model"; then
+      warn "failed to pull $model"
+      return 1
+    fi
+    return 0
+  fi
+  warn "$model is not local; run 'OLLAMA_HOST=$HOST ollama pull $model' or pass --pull"
+  return 1
+}
+
+write_mode() {
+  local tier=$1
+  mkdir -p "$ROOT"
+  local conf="$ROOT/wizard.conf"
+  if [ -f "$conf" ]; then
+    sed -i '/^mode=/d' "$conf"
+  fi
+  printf 'mode=%s\n' "$tier" >> "$conf"
+  chmod 600 "$conf"
+}
+
+prepare_models() {
+  ensure_model "$REDUCED_MODEL" 1 || exit 1
+  if [ "$FULL" = 1 ]; then
+    write_mode normal
+    if ! ensure_model "$FULL_MODEL" 0; then
+      echo "marta-wsl: using reduced model $REDUCED_MODEL until $FULL_MODEL is pulled"
+    fi
+  else
+    write_mode cautious
+  fi
+}
+
+ensure_binaries() {
+  if [ -x "$BIN_DIR/marta" ] && [ -x "$BIN_DIR/daemon" ] && [ "${MARTA_WSL_REBUILD:-0}" != 1 ]; then
+    return 0
+  fi
+  if ! command -v cargo >/dev/null 2>&1 && [ -f "$HOME/.cargo/env" ]; then
+    # shellcheck disable=SC1091
+    . "$HOME/.cargo/env"
+  fi
+  if ! command -v cargo >/dev/null 2>&1; then
+    warn "cargo not found and binaries missing in $BIN_DIR; install Rust (rustup) first"
+    exit 1
+  fi
+  echo "marta-wsl: building release binaries (cargo build --release) ..."
+  ( cd "$REPO_DIR/tx" && cargo build --release --quiet )
+  if [ ! -x "$BIN_DIR/marta" ] || [ ! -x "$BIN_DIR/daemon" ]; then
+    warn "binaries not found in $BIN_DIR after build"
+    exit 1
+  fi
+}
+
+daemon_ping() {
+  python3 - "$SOC" <<'PY'
+import json, socket, sys
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(2)
+s.connect(sys.argv[1])
+s.sendall(b'{"kind":"ping"}\n')
+data = s.recv(4096)
+print(json.loads(data.decode().strip()).get("message", ""))
+PY
+}
+
+start_daemon() {
+  if [ -S "$SOC" ]; then
+    if ! command -v python3 >/dev/null 2>&1 || daemon_ping >/dev/null 2>&1; then
+      return 0
+    fi
+  fi
+  rm -f "$SOC"
+  (
+    MARTA_ROOT="$ROOT" MARTA_SOCKET="$SOC" OLLAMA_HOST="$HOST" HOME="${HOME:-/root}" \
+      nohup "$BIN_DIR/daemon" >> "$ROOT/daemon.log" 2>&1 &
+    echo $! > "$ROOT/daemon.pid"
+  )
+  local i=0
+  while [ "$i" -lt 60 ]; do
+    if [ -S "$SOC" ]; then
+      echo "marta-wsl: daemon listening on $SOC (log: $ROOT/daemon.log)"
+      return 0
+    fi
+    sleep 0.1
+    i=$((i + 1))
+  done
+  warn "daemon did not create $SOC"
+  tail -n 5 "$ROOT/daemon.log" >&2 || true
+  exit 1
+}
+
+run_env() {
+  MARTA_ROOT="$ROOT" MARTA_SOCKET="$SOC" OLLAMA_HOST="$HOST" "$@"
+}
+
+cmd_up() {
+  local quiet=${1:-}
+  check_gpu
+  start_ollama
+  prepare_models
+  ensure_binaries
+  start_daemon
+  if [ "$quiet" = quiet ]; then
+    return 0
+  fi
+  local line
+  line=$(gpu_line)
+  echo "marta-wsl: ready — root=$ROOT socket=$SOC ollama=$API"
+  if [ -n "$line" ]; then
+    echo "marta-wsl: GPU: $line"
+  fi
+  if [ "$FULL" = 1 ]; then
+    if model_present "$FULL_MODEL"; then
+      echo "marta-wsl: mode=normal (full tier, $FULL_MODEL)"
+    else
+      echo "marta-wsl: mode=normal (full tier, falling back to $REDUCED_MODEL)"
+    fi
+  else
+    echo "marta-wsl: mode=cautious (reduced tier, $REDUCED_MODEL)"
+  fi
+}
+
+cmd_talk() {
+  cmd_up
+  exec env MARTA_ROOT="$ROOT" MARTA_SOCKET="$SOC" OLLAMA_HOST="$HOST" "$BIN_DIR/marta"
+}
+
+cmd_cli() {
+  cmd_up quiet
+  run_env "$BIN_DIR/marta" "$@"
+}
+
+cmd_say() {
+  if [ $# -eq 0 ]; then
+    warn "say needs an utterance"
+    exit 2
+  fi
+  local utterance="$*"
+  cmd_up quiet
+  if command -v python3 >/dev/null 2>&1; then
+    python3 - "$SOC" "$utterance" <<'PY'
+import json, socket, sys
+sock, utterance = sys.argv[1], sys.argv[2]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.settimeout(300)
+s.connect(sock)
+s.sendall((json.dumps({"kind": "utterance", "utterance": utterance}) + "\n").encode())
+data = b""
+while not data.endswith(b"\n"):
+    chunk = s.recv(65536)
+    if not chunk:
+        break
+    data += chunk
+resp = json.loads(data.decode().strip())
+print(resp.get("message", ""))
+sys.exit(0 if resp.get("ok") else 1)
+PY
+  else
+    printf '%s\n' "$utterance" | run_env "$BIN_DIR/marta"
+  fi
+}
+
+gui_bin() {
+  echo "${MARTA_WSL_GUI_BIN:-$BIN_DIR/marta-gui}"
+}
+
+ensure_gui() {
+  local out
+  out=$(gui_bin)
+  if [ -x "$out" ] && [ "${MARTA_WSL_REBUILD:-0}" != 1 ] && [ "$out" -nt "$REPO_DIR/gui/marta-gui.c" ]; then
+    return 0
+  fi
+  if ! command -v gcc >/dev/null 2>&1 || ! command -v pkg-config >/dev/null 2>&1; then
+    warn "gcc/pkg-config not found; install build-essential libgtk-4-dev"
+    exit 1
+  fi
+  if ! pkg-config --exists gtk4 2>/dev/null; then
+    warn "GTK4 development files not found; install libgtk-4-dev"
+    exit 1
+  fi
+  echo "marta-wsl: building the GTK4 shell (gui/marta-gui.c) ..."
+  local cflags libs
+  read -r -a cflags <<< "$(pkg-config --cflags gtk4)"
+  read -r -a libs <<< "$(pkg-config --libs gtk4)"
+  gcc -O2 -Wall -Wextra "${cflags[@]}" "$REPO_DIR/gui/marta-gui.c" -o "$out" "${libs[@]}"
+}
+
+ensure_display() {
+  local uid
+  uid=$(id -u)
+  if [ -z "${XDG_RUNTIME_DIR:-}" ] || [ ! -d "${XDG_RUNTIME_DIR:-}" ]; then
+    if [ -d "/run/user/$uid" ]; then
+      export XDG_RUNTIME_DIR="/run/user/$uid"
+    elif [ -d "/mnt/wslg/run/user/$uid" ]; then
+      export XDG_RUNTIME_DIR="/mnt/wslg/run/user/$uid"
+    fi
+  fi
+  if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -S /mnt/wslg/runtime-dir/wayland-0 ]; then
+    export WAYLAND_DISPLAY=wayland-0
+  fi
+  if [ -z "${DISPLAY:-}" ] && [ -S /mnt/wslg/.X11-unix/X0 ]; then
+    export DISPLAY=:0
+  fi
+  if [ -z "${PULSE_SERVER:-}" ] && [ -S /mnt/wslg/PulseServer ]; then
+    export PULSE_SERVER=unix:/mnt/wslg/PulseServer
+  fi
+  if [ -z "${WAYLAND_DISPLAY:-}" ] && [ -z "${DISPLAY:-}" ]; then
+    warn "no graphical display found; WSLg is required (Windows 11 with WSLg enabled)"
+    exit 1
+  fi
+}
+
+cmd_gui() {
+  cmd_up quiet
+  ensure_gui
+  ensure_display
+  echo "marta-wsl: opening the Marta GTK shell (GPU Ollama at $API, root $ROOT)"
+  exec env MARTA_ROOT="$ROOT" MARTA_SOCKET="$SOC" OLLAMA_HOST="$HOST" "$(gui_bin)"
+}
+
+cmd_shell() {
+  cmd_up
+  export MARTA_ROOT="$ROOT" MARTA_SOCKET="$SOC" OLLAMA_HOST="$HOST"
+  export PATH="$BIN_DIR:$PATH"
+  echo "Marta WSL test shell (root: $ROOT, socket: $SOC, ollama: $API)"
+  echo "Try: marta status  |  marta  |  echo 'write the word hello into note.txt' | marta"
+  exec bash
+}
+
+cmd_status() {
+  if grep -qi microsoft /proc/version 2>/dev/null; then
+    echo "wsl: yes ($(uname -r))"
+  else
+    echo "wsl: no ($(uname -r))"
+  fi
+  if [ -e /dev/dxg ]; then echo "device: /dev/dxg present"; else echo "device: /dev/dxg missing"; fi
+  local line
+  line=$(gpu_line)
+  if [ -n "$line" ]; then
+    echo "gpu: $line"
+  else
+    echo "gpu: no NVIDIA GPU helper found (WSL CUDA)"
+  fi
+  if command -v ollama >/dev/null 2>&1; then
+    local ver=""
+    if command -v curl >/dev/null 2>&1 && ollama_reachable; then
+      ver=$(curl -fsS --max-time 2 "$API/api/version" 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p' || true)
+    fi
+    if [ -n "$ver" ]; then
+      echo "ollama: $(command -v ollama) (server $ver)"
+    else
+      echo "ollama: $(command -v ollama)"
+    fi
+  else
+    echo "ollama: not installed"
+  fi
+  if command -v ollama >/dev/null 2>&1 && ollama_reachable; then
+    echo "server: reachable at $API"
+    OLLAMA_HOST="$HOST" ollama list 2>/dev/null | awk 'NR==1 || /^qwen2\.5/' | sed 's/^/  /' || true
+    local ps
+    ps=$(OLLAMA_HOST="$HOST" ollama ps 2>/dev/null || true)
+    if [ -n "$ps" ]; then
+      echo "loaded:"
+      printf '%s\n' "$ps" | sed 's/^/  /'
+    fi
+  else
+    echo "server: not reachable at $API"
+  fi
+  if [ -S "$SOC" ]; then
+    if command -v python3 >/dev/null 2>&1 && daemon_ping >/dev/null 2>&1; then
+      echo "daemon: running ($(daemon_ping))"
+    else
+      echo "daemon: socket exists at $SOC (no ping)"
+    fi
+  else
+    echo "daemon: not running"
+  fi
+  echo "root: $ROOT"
+  if [ -f "$ROOT/wizard.conf" ]; then
+    echo "wizard.conf: $(tr '\n' ' ' < "$ROOT/wizard.conf")"
+  fi
+  if [ -x "$BIN_DIR/marta" ]; then
+    echo "marta status:"
+    run_env "$BIN_DIR/marta" status 2>/dev/null | sed 's/^/  /' || true
+  fi
+}
+
+cmd_env() {
+  printf 'export MARTA_ROOT=%q\n' "$ROOT"
+  printf 'export MARTA_SOCKET=%q\n' "$SOC"
+  printf 'export OLLAMA_HOST=%q\n' "$HOST"
+  printf 'export PATH=%q:"$PATH"\n' "$BIN_DIR"
+}
+
+stop_pid() {
+  local pid=$1 label=$2 i=0
+  if ! kill -0 "$pid" 2>/dev/null; then
+    return 0
+  fi
+  kill "$pid" 2>/dev/null || true
+  while [ "$i" -lt 20 ] && kill -0 "$pid" 2>/dev/null; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  if kill -0 "$pid" 2>/dev/null; then
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  echo "marta-wsl: stopped $label ($pid)"
+}
+
+cmd_stop() {
+  if [ -f "$ROOT/daemon.pid" ]; then
+    stop_pid "$(cat "$ROOT/daemon.pid")" daemon
+    rm -f "$ROOT/daemon.pid"
+  fi
+  rm -f "$SOC"
+  if [ -f "$ROOT/ollama.pid" ]; then
+    stop_pid "$(cat "$ROOT/ollama.pid")" Ollama
+    rm -f "$ROOT/ollama.pid"
+  fi
+}
+
+cmd_reset() {
+  if [ "${1:-}" != "--yes" ]; then
+    warn "reset deletes $ROOT; pass: marta-wsl reset --yes"
+    exit 2
+  fi
+  case "$ROOT" in
+    ""|/) warn "refusing to remove $ROOT"; exit 2 ;;
+  esac
+  cmd_stop
+  rm -rf "$ROOT"
+  echo "marta-wsl: removed $ROOT"
+}
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --full) FULL=1; shift ;;
+    --reduced) FULL=0; shift ;;
+    --pull) PULL=1; shift ;;
+    -h|--help|help) usage; exit 0 ;;
+    --*) warn "unknown flag $1"; usage >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+cmd=${1:-talk}
+if [ $# -gt 0 ]; then shift; fi
+
+case "$cmd" in
+  up) cmd_up ;;
+  talk) cmd_talk ;;
+  say) cmd_say "$@" ;;
+  cli) cmd_cli "$@" ;;
+  shell) cmd_shell ;;
+  gui) cmd_gui ;;
+  status) cmd_status ;;
+  env) cmd_env ;;
+  stop) cmd_stop ;;
+  reset) cmd_reset "${1:-}" ;;
+  *) warn "unknown command '$cmd'"; usage >&2; exit 2 ;;
+esac

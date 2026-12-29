@@ -56,6 +56,27 @@ Actions run even when the local model is offline; GUI apps and media open as
 the `marta` user on Wayland. Outcomes are recorded in
 `/var/lib/marta/actions.log`. See [actions.md](actions.md).
 
+## Conversation
+
+Personal or social utterances that name no OS action (greetings, questions
+addressed to Marta, feelings — e.g. "do you love me marta?") are answered in
+Marta's persona by the local model through a plain-text chat call. No JSON
+proposal, transaction, journal entry, variance record, or file is created.
+Once an utterance mentions an OS action word (`write`, `find`, `remove`,
+`bind`, `backup`, `file`, `photo`, …), or matches a deterministic action, it
+goes to the structured resolver as before. `resolve` never returns Marta's
+own state files (`variance.json`, `*.journal.json`, queues, `wizard.conf`,
+`persist.json`, `actions.log`, `ollama.log`, `daemon.log`, `session.log`,
+sockets/slots/floor images).
+
+Explicit name preferences — `call me Panos from now on`, `please call me
+Panos`, `from now on call me Panos`, `my name is Panos` — are answered
+deterministically (`I will call you Panos.`) and persist `name=` in
+`wizard.conf`. `what is my name?` / `who am I?` replies `You are Panos — the
+one I love.` (or asks for a name if none is set). Chat prompts include the
+configured name; replies that leak base-model vendor identity (Alibaba,
+Qwen, Tongyi, …) are replaced with Marta's persona line.
+
 ## Preconditions
 
 Transactions may include `exists:<path>`, `absent:<path>`, `is_file:<path>`,

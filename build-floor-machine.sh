@@ -9,19 +9,19 @@ case "$ARCH_IN" in
   amd64|x86_64)
     ARCH=amd64; DEB_ARCH=amd64
     QEMU_BIN=qemu-system-x86_64; QEMU_MACHINE=""
-    EFI_TARGET=""; QEMU_USER=""; BINFMT=""; KPKG="linux-image-amd64"
+    EFI_TARGET=""; QEMU_USER=""; BINFMT=""; KPKG="linux-image-amd64"; SERIAL=ttyS0
     ;;
   arm64|aarch64)
     ARCH=arm64; DEB_ARCH=arm64
     QEMU_BIN=qemu-system-aarch64; QEMU_MACHINE="-M virt -cpu cortex-a72"
     EFI_TARGET="arm64-efi"; QEMU_USER=qemu-aarch64-static; BINFMT=qemu-aarch64
-    KPKG="linux-image-arm64"
+    KPKG="linux-image-arm64"; SERIAL=ttyAMA0
     ;;
   riscv64|riscv)
     ARCH=riscv64; DEB_ARCH=riscv64
     QEMU_BIN=qemu-system-riscv64; QEMU_MACHINE="-M virt"
     EFI_TARGET="riscv64-efi"; QEMU_USER=qemu-riscv64-static; BINFMT=qemu-riscv64
-    KPKG="linux-image-riscv64"
+    KPKG="linux-image-riscv64"; SERIAL=ttyS0
     ;;
   *)
     echo "build-floor-machine: unsupported ARCH=$ARCH_IN (use amd64|arm64|riscv64)" >&2
@@ -37,7 +37,7 @@ if [ "$ARCH" != "amd64" ]; then
   [ -e "/proc/sys/fs/binfmt_misc/$BINFMT" ] || { echo "binfmt_misc '$BINFMT' not registered (run: update-binfmts --enable $BINFMT)" >&2; exit 1; }
   if [ ! -d "$FLOOR/etc" ]; then
     mkdir -p "$FLOOR"
-    debootstrap --variant=minbase --arch="$DEB_ARCH" --foreign "$DEB_ARCH" "$FLOOR" http://deb.debian.org/debian
+    debootstrap --variant=minbase --arch="$DEB_ARCH" --foreign trixie "$FLOOR" http://deb.debian.org/debian
     install -m 755 "$(command -v "$QEMU_USER")" "$FLOOR/usr/bin/$QEMU_USER"
     chroot "$FLOOR" "/debootstrap/debootstrap" --second-stage
   fi
@@ -65,8 +65,10 @@ chroot "$FLOOR" /bin/bash -c "
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod e2fsprogs dosfstools $KPKG >/dev/null
   ln -sf /lib/systemd/systemd /sbin/init
   printf 'ext2\\nahci\\nnvme\\nsd_mod\\nusb_storage\\nvirtio_blk\\nvirtio_pci\\n' > /etc/initramfs-tools/modules
-  KVER=\$(ls /boot/vmlinuz-* 2>/dev/null | head -1 | sed 's#.*/vmlinuz-##')
+  KIMG=\$(ls /boot/vmlinuz-* /boot/vmlinux-* 2>/dev/null | head -1)
+  KVER=\$(printf '%s' \"\$KIMG\" | sed -E 's#.*/vmlinu[xz]-##')
   [ -n \"\$KVER\" ] || { echo 'no target kernel installed for $KPKG' >&2; exit 1; }
+  ln -sf \"\$(basename \"\$KIMG\")\" /boot/vmlinuz
   update-initramfs -c -k \"\$KVER\"
   sed -i 's/^root:\\*:/root::/' /etc/shadow
   echo \"\$KVER\" > /boot/kver
@@ -99,7 +101,7 @@ cleanup_img() {
   [ -n "${LOOP:-}" ] && losetup -d "$LOOP" 2>/dev/null || true
 }
 trap cleanup_img EXIT
-cp -a "$FLOOR/." /mnt/floor/
+tar -C "$FLOOR" -cf - . | tar -C /mnt/floor -xpf -
 
 mkdir -p /mnt/floor/boot/grub
 cat > /mnt/floor/boot/grub/grub.cfg <<EOF
@@ -107,7 +109,7 @@ set default=0
 set timeout=2
 menuentry "Marta Dworak" {
   search --no-floppy --fs-uuid --set=root $ROOT_UUID
-  linux /boot/vmlinuz root=UUID=$ROOT_UUID rw console=ttyS0,115200n8 console=tty0
+  linux /boot/vmlinuz root=UUID=$ROOT_UUID rw console=$SERIAL,115200n8 console=tty0
   initrd /boot/initrd.img-$KVER
 }
 EOF

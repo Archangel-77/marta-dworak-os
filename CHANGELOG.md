@@ -57,6 +57,23 @@ CLI or image layout, and breaking changes are called out in release notes.
   ARM64/RISC-V CI workflows, arch builder fixes, and expanded benchmark metrics.
 
 ### Fixed
+- Personal/social utterances are no longer misread as OS actions or files:
+  "do you love me marta?" (and greetings or questions addressed to Marta)
+  now gets a short persona reply from the local model via plain-text chat,
+  with no JSON proposal, transaction, variance, journal entry, or file (the
+  reduced 0.5B model previously answered "resolved: variance.json" or
+  created a file named `love`). Any utterance with OS action keywords keeps
+  the structured resolver path. `resolve` now skips Marta state files and
+  logs (`variance.json`, `*.journal.json`, `queue*.jsonl`, `wizard.conf`,
+  `persist.json`, `actions.log`, `ollama.log`, `daemon.log`, `session.log`,
+  sockets/slots/floor images). Chat prompts carry the configured name and
+  replies that leak base-model identity (Alibaba/Qwen/Tongyi) are replaced
+  with Marta's persona line; explicit phrases (`call me Panos from now on`,
+  `my name is Panos`) persist `name=` in `wizard.conf` and
+  `what is my name?`/`who am I?` answer deterministically.
+- WSL2 GPU profile: `scripts/marta-wsl` starts the Windows-driver Ollama
+  (CUDA via `/dev/dxg`), daemon and CLI against an isolated state root, and
+  `marta-wsl gui` opens the GTK4 Marta shell through WSLg.
 - Installer keyboard on bare metal: the BusyBox installer initrd now loads the
   USB HID stack (`usbhid`, `hid`, `hid_generic`) and xHCI/EHCI/OHCI/UHCI host
   controllers plus AHCI/NVMe/USB-storage modules before showing the disk list.

@@ -10,7 +10,9 @@ use marta_dworak_tx::ipc::{socket_path, Request, Response};
 use marta_dworak_tx::journal::{self, PersonJournals};
 use marta_dworak_tx::mode::Mode;
 use marta_dworak_tx::persist::Persist;
-use marta_dworak_tx::resolver::{effective_mode, find_match};
+use marta_dworak_tx::resolver::{
+    asks_for_name, effective_mode, find_match, is_conversational, parse_preferred_name,
+};
 use marta_dworak_tx::variance::VarianceLog;
 use marta_dworak_tx::{Outcome, TxLayer};
 use std::env;
@@ -207,7 +209,8 @@ impl Control {
                 out.push('\n');
             }};
         }
-        let _guard = self.gate.enter();
+        let gate = Arc::clone(&self.gate);
+        let _guard = gate.enter();
         if let Some(action) = actions::parse(utterance) {
             let msg = execute_action(&self.root, &self.person, &action);
             return (true, msg);
@@ -217,6 +220,32 @@ impl Control {
             return (false, out);
         }
         let context = self.journal_context();
+        if let Some(name) = parse_preferred_name(utterance) {
+            match PersonJournals::set_person_name(&self.root, &name) {
+                Ok(()) => {
+                    self.ensure_person(&name);
+                    say!("I will call you {name}.");
+                }
+                Err(e) => say!("I could not save that name: {e}"),
+            }
+            return (true, out);
+        }
+        if asks_for_name(utterance) {
+            let reply = match PersonJournals::configured_name(&self.root) {
+                Some(name) => format!("You are {name} — the one I love."),
+                None => "You have not told me your name yet. Say: call me <name>.".into(),
+            };
+            say!("{reply}");
+            return (true, out);
+        }
+        if is_conversational(utterance) {
+            let user_name = PersonJournals::configured_name(&self.root);
+            let reply = resolver
+                .chat(utterance, &context, user_name.as_deref())
+                .unwrap_or_else(|| "I could not answer that right now.".into());
+            say!("{reply}");
+            return (true, out);
+        }
         let p = match resolver.resolve_with_context(utterance, &context) {
             Some(p) => p,
             None => {
