@@ -60,12 +60,15 @@ model, `marta-daemon` stays active and queues utterances for replay.
 ## Build the installer ISO
 
 ```bash
-apt-get install -y xorriso grub-pc-bin grub-efi-amd64-bin mtools
+apt-get install -y xorriso grub-pc-bin grub-efi-amd64-bin mtools cryptsetup-bin dmsetup util-linux
 bash build-iso.sh
 ```
 
 Writes `/opt/marta/marta.iso`. The installer writes the bootable GPT floor
-image (GRUB for BIOS and UEFI) to the target disk.
+image (GRUB for BIOS and UEFI) to the target disk; answering `y` to the LUKS
+prompt (or passing `marta.encrypt=1`) encrypts the root/home partition with
+TPM 2.0 PCR 7 auto-unlock and a printed recovery key, see
+[docs/encryption.md](docs/encryption.md).
 
 GPU layer: the floor includes Mesa Vulkan (`mesa-vulkan-drivers`, `libvulkan1`,
 `vulkan-tools`) and GPU firmware for Intel/AMD (and NVIDIA GSP when available),
@@ -85,7 +88,8 @@ kernel, and the installer initrd. When booted from USB, the installer skips the
 removable boot stick, lists internal disks >= 8 GiB as numbered entries, asks
 you to choose a disk and type `YES` to confirm erasing it; pass
 `marta.target=/dev/sdX` on the kernel command line to choose an exact target
-unattended, or `marta.yes=1` to choose the first eligible disk without prompts.
+unattended, or `marta.yes=1` to choose the first eligible disk without prompts
+(add `marta.encrypt=1` for an encrypted unattended install).
 Platform-specific USB writing is in
 [INSTALL.md](INSTALL.md#writing-usb-on-windows-linux-macos).
 

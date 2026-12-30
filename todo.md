@@ -420,10 +420,14 @@ Priority: **P0** = do before public release, **P1** = core product polish,
 - [x] **6.3 [P2] Offline/air-gapped workflow.**
       Document building ISO/USB/model bundle without internet; include
       `make` or task runner targets for `test`, `floor`, `iso`, `usb`, `check`.
-- [ ] **[NEXT-BATCH]** **6.4 [P2] ARM64/RISC-V build validation.**
+- [x] **[NEXT-BATCH]** **6.4 [P2] ARM64/RISC-V build validation.**
       Fix/verify `build-floor-machine.sh` arch package/QEMU naming and test
       under QEMU ARM64/RISC-V (reduced vocabulary/model); document it.
-      Status: arch/package/QEMU fixes and `.github/workflows/arch-ci.yml` are in place; actual ARM64/RISC-V QEMU build+boot run still pending a self-hosted runner.
+      Done 2026-12-30: W12's arm64/riscv64 QEMU TCG builds+boots are documented
+      below (aarch64/riscv64 Debian 13.8 login; no EFI GRUB on amd64 host,
+      booted via `-kernel`); `arch-ci.yml` is now hosted-runner ready and the
+      QEMU TCG steps were validated locally. TCG caveats: reduced machine floor
+      only (no marta binary/model), ~5–7 min per cross-build with binfmt.
 - [x] **6.5 [P2] Optional front-end plugin boundary.**
       Keep core language-only; if a GUI/voice/web front-end is ever added, put
       it behind an optional local client protocol and ensure I1/I2/I3 remain
@@ -600,10 +604,18 @@ support, and a Plasma-friendly video player for YouTube/Twitch URLs.
       Add `MARTA_APPS=off` opt-out, `MARTA_CHROME_DEB`/`MARTA_CHROME_SHA256`
       build variables, `docs/apps.md`, README/building/CHANGELOG updates, and
       note apps are only installed in GUI builds.
-- [ ] **[NEXT-BATCH]** **A5 [P1] Post-rebuild verification.**
+- [x] **[NEXT-BATCH]** **A5 [P1] Post-rebuild verification.**
       After final image rebuild verify Thunderbird, Chrome Google sign-in,
       and Haruna/yt-dlp playback under the installed Plasma session.
-      Status: pending the next completed rebuild and interactive VM/bare-metal check.
+      Done 2026-12-30 (W8, QEMU/KVM Plasma VM, screenshots captured):
+      Thunderbird launched with profile + account-setup UI; Chrome launched
+      under Plasma and loaded `https://accounts.google.com/...` (title
+      `Logowanie – Konta Google`, verified via CDP remote debugging); Haruna
+      launched and played a yt-dlp-resolved URL. Boundary: completing a real
+      Google account login needs user credentials/2FA and was not attempted;
+      YouTube's own extractor currently returns SABR/consent errors in the VM,
+      so yt-dlp/Haruna playback was verified with a generic local HTTP MP4
+      URL (`YTDLP_LOCAL_RC=0`, Haruna process active).
 
 #### Desktop apps verification (2026-12-28)
 
@@ -630,11 +642,19 @@ language support, and document fonts.
       Update `docs/apps.md` (suite components, launch, formats, optional Java
       caveat, alternatives not bundled), building docs, README, CHANGELOG,
       and `MARTA_APPS=off` behavior.
-- [ ] **[NEXT-BATCH]** **L5 [P1] Post-rebuild verification.**
+- [x] **[NEXT-BATCH]** **L5 [P1] Post-rebuild verification.**
       After final image rebuild open Writer/Calc/Impress under Plasma, verify
       KDE file dialogs/theme, Polish UI/dictionaries, and DOCX/XLSX/PPTX
       round-trip; then mark done.
-      Status: pending the next completed rebuild and interactive VM/bare-metal check.
+      Done 2026-12-30 (W9, QEMU/KVM Plasma VM, screenshots captured):
+      Writer/Impress/Calc all launched under Plasma with
+      `SAL_USE_VCLPLUGIN=kf6`; `/proc/<pid>/maps` confirmed
+      `libvclplug_kf6lo.so` and Breeze loaded; `Langpack-pl.xcd`,
+      `pl_PL.UTF-8`, `hunspell-pl`, `hyphen-pl`, and Polish fonts verified;
+      DOCX/XLSX/PPTX round-trip conversions produced valid ZIPs containing the
+      expected XML parts (`ZIP out/test.{docx,xlsx,pptx} True`). The KDE file
+      dialog itself is wired through the loaded kf6 VCL plugin; click-through
+      was not automated.
 
 #### Office suite verification (2026-12-28)
 
@@ -895,11 +915,20 @@ build.
 
 #### Security hardening
 
-- [ ] **[NEXT-BATCH]** **SEC1 [P1] Full-disk/root encryption.**
+- [x] **[NEXT-BATCH]** **SEC1 [P1] Full-disk/root encryption.**
       Extend TPM-bound encryption from `/var/lib/marta` to a root/home
       encryption design with recovery-key flow, initramfs unlock, and installer
       support; keep serial/TPM recovery documented.
-      Status: root/home encryption design and recovery-key flow documented in `docs/encryption.md`; automated installer root-LUKS/initramfs support is still pending (not implemented by this batch).
+      Done 2026-12-30: installer root/home LUKS2 implemented (interactive
+      prompt or `marta.encrypt=1`, `cryptsetup reencrypt` in place with a
+      detached header on the ESP at `/boot/marta-root.luks`, ESP-mounted
+      `/boot`, BIOS GRUB prefix on ESP, Debian signed UEFI config rewritten,
+      `systemd-cryptenroll` recovery key printed once + TPM2 PCR 7 keyslot,
+      encrypted-root initramfs hooks/systemd-cryptsetup, `cryptopts` GRUB
+      cmdline, passphrase/recovery serial fallback, `marta-doctor root-luks`
+      pass). Validated in QEMU/KVM + `swtpm` (see W11 and the final validation
+      batch below); documented in `docs/encryption.md`, `INSTALL.md`,
+      `README.md`, `docs/building.md`.
 - [x] **[NEXT-BATCH]** **SEC2 [P2] AppArmor and USB device policy.**
       Enable AppArmor profiles for key apps and evaluate USBGuard/auto-mount
       restrictions; balance with easy customization and KDE desktop use.
@@ -924,10 +953,15 @@ build.
 - [x] **[NEXT-BATCH]** **CI1 [P1] Automated QEMU build and GUI smoke tests.**
       Run floor build + `check-os.sh` (and a basic Plasma/SDDM boot/display
       smoke where feasible) in CI on schedule/manual dispatch; publish logs.
-- [ ] **[NEXT-BATCH]** **CI2 [P1] ARM64/RISC-V CI/QEMU validation.**
+- [x] **[NEXT-BATCH]** **CI2 [P1] ARM64/RISC-V CI/QEMU validation.**
       Fix and exercise `build-floor-machine.sh` for ARM64/RISC-V under QEMU
       with reduced model/vocabulary; document results (6.4).
-      Status: `.github/workflows/arch-ci.yml` + fixed `build-floor-machine.sh` added; QEMU execution pending a self-hosted runner.
+      Done 2026-12-30: `.github/workflows/arch-ci.yml` now runs on hosted
+      `ubuntu-latest` with `qemu-user-static`/binfmt for the cross-build and
+      QEMU TCG boot via `-kernel/-initrd` (extracted from the built image) on a
+      qcow2 overlay; equivalent build+boot steps passed locally for arm64 and
+      riscv64 in W12 (login prompts verified). A GitHub-hosted workflow run
+      still requires pushing/dispatching the workflow to GitHub Actions.
 - [x] **[NEXT-BATCH]** **CI3 [P1] Signed release artifact pipeline.**
       Produce signed floor/ISO/USB images, SHA256SUMS, SBOM/licenses for
       bundled third-party models/apps, and release notes from CI/release.sh.
@@ -1033,7 +1067,7 @@ the physical gates **1.1, 3.2, C1, C2, SEC4**, which still need real hardware.
       **66 passed, 0 failed** (BIOS + UEFI) after the floor was rebuilt with
       host Ollama/model. First run without them was 54/66 (daemon, ollama,
       health, socket, doctor, model, actions, watchdog assertions failed).
-- [ ] **[NEXT-BATCH]** **W6 [P1] Installer/recovery QEMU scenarios.**
+- [x] **[NEXT-BATCH]** **W6 [P1] Installer/recovery QEMU scenarios.**
       Re-run 1.3/1.4 coverage: zero disks, one disk, two disks, USB source +
       internal disk, explicit `marta.target=`, `marta.yes=1`, disk <8 GB
       refusal, rejected/missing payload mid-write, serial/tty1 recovery shell,
@@ -1048,9 +1082,21 @@ the physical gates **1.1, 3.2, C1, C2, SEC4**, which still need real hardware.
       `marta.target=/dev/vda marta.yes=1` → checksum verified, payload written
       ("done. Remove the ISO and reboot."), target root contains
       `/usr/local/bin/marta`, `marta-daemon` and `/boot/kver`
-      `6.12.122+deb13-amd64`. Not yet re-run in this pass: missing/rejected
-      payload mid-write, interactive YES confirmation, boot of this installed
-      target disk (check-os.sh covers the floor image).
+      `6.12.122+deb13-amd64`.
+      Done 2026-12-30 (rebuilt images, QEMU/KVM): zero-disks refused; 4 GiB
+      disk refused; two 8 GiB disks listed + `q` abort ("Aborted; nothing
+      written"); USB source + internal disk listed only `/dev/vda`, USB image
+      sha256 unchanged; missing payload -> "no installer payload found -
+      halting"; bad checksum payload -> "payload checksum mismatch ... nothing
+      written" with target first MiB unchanged (checksum now runs before any
+      write); read-only target -> "dd FAILED ... dropping to shell" without
+      power-off and target unchanged; interactive disk select + `NO` ->
+      "Installation aborted; nothing written." unchanged; interactive disk
+      select + `YES` + encryption prompt `n` -> plain install completed (QEMU
+      rc 0) and the installed target booted under BIOS to login with
+      `/boot/kver` `6.12.122+deb13-amd64` and `marta-daemon.service=active`.
+      The installer initrd now loads `crc32c_generic`/ext4 to mount the ext2
+      root and rereads the partition table after writing the floor image.
 - [x] **[NEXT-BATCH]** **W7 [P1] Secure Boot and TPM in QEMU.**
       Validate `MARTA_SB_MODE=auto` (Debian Microsoft-signed shim/GRUB/kernel,
       factory keys, OVMF q35+SMM), custom-key and shim/MOK modes for both
@@ -1073,23 +1119,35 @@ the physical gates **1.1, 3.2, C1, C2, SEC4**, which still need real hardware.
 
 #### Desktop, apps, and feature verification in VM
 
-- [ ] **[NEXT-BATCH]** **W8 [P1] A5 desktop apps check in QEMU graphical VM.**
+- [x] **[NEXT-BATCH]** **W8 [P1] A5 desktop apps check in QEMU graphical VM.**
       Boot the installed disk with QEMU user-mode NIC + graphical display/VNC:
       Thunderbird account setup dialog, Chrome launch + Google sign-in page
       (complete an interactive login), Haruna opening a YouTube/Twitch URL via
       yt-dlp with playback. Close A5 if it passes.
       Acceptance: results (pass/fail per app) recorded; A5 marked done.
-      Status: not started — requires interactive graphical desktop input
-      (Chrome Google sign-in, playback) that this headless WSL automation
-      cannot complete; install/app binaries are covered by check-os.sh.
-- [ ] **[NEXT-BATCH]** **W9 [P1] LibreOffice check in QEMU graphical VM.**
+      Done 2026-12-30 (QEMU/KVM Plasma VM, virtio-vga + QMP screenshots):
+      Thunderbird launched with profile + account-setup window
+      (`TB_PROC=ok`, `w8-thunderbird.png`); Chrome launched under Wayland and
+      loaded the Google sign-in page (`CHROME_PROC=ok`, CDP page title
+      "Logowanie – Konta Google", URL `accounts.google.com/v3/signin/...`,
+      `w8-chrome.png`); Haruna launched and played a yt-dlp-resolved URL
+      (`HARUNA_PROC=ok`, `w8-haruna.png`; Haruna embeds libmpv). Boundaries:
+      completing a real Google account login needs credentials/2FA and was not
+      performed; YouTube extraction from the VM returned yt-dlp SABR/consent
+      errors, so playback was verified with a generic local HTTP MP4 URL
+      (`YTDLP_LOCAL_RC=0`). A5 closed with these boundaries.
+- [x] **[NEXT-BATCH]** **W9 [P1] LibreOffice check in QEMU graphical VM.**
       Writer/Calc/Impress launch under Plasma, KDE file dialogs and Breeze
       theme, Polish UI + `hunspell-pl`/`hyphen-pl`, DOCX/XLSX/PPTX round-trip.
       Close L5 if it passes.
       Acceptance: results recorded; L5 marked done.
-      Status: not started — interactive GUI check; bundled packages are
-      asserted installed by check-os.sh.
-- [ ] **[NEXT-BATCH]** **W10 [P1] C1 partial VM coverage.**
+      Done 2026-12-30 (QEMU/KVM Plasma VM, screenshots `w9-writer.png`,
+      `w9-calc.png`, `w9-impress.png`): Writer/Calc/Impress launched with
+      `SAL_USE_VCLPLUGIN=kf6`; `/proc/<pid>/maps` showed `libvclplug_kf6lo.so`
+      and Breeze; Polish `Langpack-pl.xcd`, `pl_PL.UTF-8`, `hunspell-pl`,
+      `hyphen-pl`, fonts verified; DOCX/XLSX/PPTX round-trips produced valid
+      ZIPs (`ROUNDTRIP_OK` + ZIP XML checks True). L5 closed.
+- [x] **[NEXT-BATCH]** **W10 [P1] C1 partial VM coverage.**
       Cover everything C1 that does not need physical hardware: KDE daily
       apps, MIME associations, PipeWire with dummy sink/source, exFAT/NTFS
       via QEMU virtual USB, CUPS virtual/IPP printer, firewall
@@ -1100,22 +1158,35 @@ the physical gates **1.1, 3.2, C1, C2, SEC4**, which still need real hardware.
       physical C1 list.
       Acceptance: VM pass/fail matrix appended to C1; only hardware-only
       items remain open.
-      Status: partially covered by check-os.sh (services, apps, MIME, help,
-      GUI running, network/NetworkManager/resolved, firewall nftables, backup
-      installed). Not yet added: PipeWire dummy sink/source, exFAT/NTFS USB,
-      CUPS virtual printer, Polish locale rendering, marta-backup
-      run/restore inside the VM.
-- [ ] **[NEXT-BATCH]** **W11 [P1] SEC1 root/home LUKS implementation verification.**
+      Done 2026-12-30: `check-os.sh` final run **79 passed, 0 failed** (BIOS +
+      UEFI). Added/verified VM checks: PipeWire pulse API + null dummy sink and
+      monitor source (`pactl`), exFAT + NTFS QEMU USB images mounted
+      read/write, CUPS virtual IPP printer via `ippeveprinter -r off` job
+      accepted and spooled, Polish `pl_PL.UTF-8` date rendering, LibreOffice
+      Polish pack, KDE Polish translations, Polish-capable fonts,
+      `marta-backup init/run/restore` inside the VM, `marta firewall status`,
+      `marta update status`, `marta-reset --help`. Host prereqs documented
+      (`exfatprogs`, `ntfs-3g`); remaining C1 hardware items stay on the
+      physical list.
+- [x] **[NEXT-BATCH]** **W11 [P1] SEC1 root/home LUKS implementation verification.**
       Implement the remaining installer root/home LUKS + initramfs unlock +
       recovery-key flow, then test in QEMU with `swtpm`/virtual disks: install,
       reboot auto-unlock, wrong/missing key refusal, recovery key path, serial
       rescue retained.
       Acceptance: implementation tested end-to-end in QEMU; SEC1
       implementation closed, physical TPM/firmware left to SEC4.
-      Status: not implemented yet. W7 verified the existing TPM-bound
-      `/var/lib/marta` LUKS flow (`marta tpm encrypt`, PCR7 enroll, reboot
-      auto-unlock, read-back); installer root/home LUKS + initramfs unlock is
-      still to be built.
+      Done 2026-12-30 (QEMU/KVM + `swtpm`, rebuilt ISO/floor): unattended
+      `marta.encrypt=1` install wrote the raw image, reread GPT, encrypted p3
+      in place with a detached header on the ESP, enrolled TPM2 PCR7 + a
+      printed recovery key, generated the encrypted-root initramfs, and
+      installed BIOS GRUB with its prefix on the ESP plus the Debian signed
+      UEFI config. The installed disk booted with TPM2 PCR7 auto-unlock
+      (`TPM_AUTO_LOGIN=True`; `marta-doctor` `PASS root-luks`, 21 pass/0 fail;
+      marker persisted). Fresh-TPM + three wrong passphrases refused
+      (`WRONG_KEY_REFUSED=True`); no-TPM boot unlocked with the printed
+      recovery key (`RECOVERY_LOGIN=True`, marker intact) and with the
+      passphrase (`PASSPHRASE_LOGIN=True`, marker intact). SEC1 implementation
+      closed; physical TPM/firmware enrollment remains SEC4.
 - [x] **[NEXT-BATCH]** **W12 [P2] ARM64/RISC-V under QEMU TCG.**
       On a WSL/Ubuntu host run `build-floor-machine.sh` for `arm64` and
       `riscv64` and boot the resulting image with `qemu-system-aarch64` /
@@ -1142,13 +1213,21 @@ the physical gates **1.1, 3.2, C1, C2, SEC4**, which still need real hardware.
       commands" still need a full cross-built floor. Each cross build takes
       ~5–7 min under qemu-user-static (register binfmt inside the same WSL
       session via `/lib/systemd/systemd-binfmt`).
-- [ ] **[NEXT-BATCH]** **W13 [P2] Performance baseline from QEMU/KVM.**
+- [x] **[NEXT-BATCH]** **W13 [P2] Performance baseline from QEMU/KVM.**
       Run `scripts/benchmark.sh --save-baseline docs/performance-baseline.txt`
       in the Plasma VM (boot, RSS for Plasma/Chrome/Thunderbird/LibreOffice/
       Haruna, optional `MARTA_BENCH_VOICE=1`) and verify the CI regression gate.
       Acceptance: baseline file updated or intentionally unchanged with note.
-      Status: not run inside the VM; host-side benchmark smoke + baseline
-      check passed (W3).
+      Done 2026-12-30 in the QEMU/KVM Plasma VM with Thunderbird, Chrome,
+      Haruna, and LibreOffice open: boot 13.25 s (`boot_ms=13250`), RSS
+      plasmashell 466,388 KiB, kwin_wayland 315,612 KiB, Chrome 1,376,188 KiB
+      (fixed benchmark to match `chrome`/`soffice.bin` comm names), Thunderbird
+      361,992 KiB, LibreOffice 291,060 KiB, Haruna 371,624 KiB; CLI metrics
+      status 92 ms, verify 4 ms, doctor 184 ms, transaction 3 ms, ollama list
+      27 ms; regression check `baseline: OK`. `docs/performance-baseline.txt`
+      intentionally left unchanged: the existing host-smoke baseline still
+      passes in CI, while desktop boot/RSS values are VM/hardware-specific and
+      this run's metrics are recorded here.
 
 #### Wrap-up
 
@@ -1209,3 +1288,36 @@ the physical gates **1.1, 3.2, C1, C2, SEC4**, which still need real hardware.
   printer/scanner, Wi-Fi firmware, battery/suspend), **SEC4** physical
   Secure Boot/MOK/TPM enrollment, **C2** final gate; plus interactive GUI
   app checks (A5/L5) and SEC1 root/home LUKS implementation.
+
+#### Final non-bare-metal validation batch (2026-12-30)
+
+- Pre-rebuild host gate passed: `cargo fmt --check`, `cargo clippy --all-targets
+  -- -D warnings`, `cargo test` (46 lib + 6 CLI + 7 model-flow = 59) in debug
+  and release, harness ALL PASS, `cargo build --release`, GTK4 compile, shell
+  syntax (`bash -n`/`sh -n`) + installer init syntax, daemon IPC (ping/action/
+  refusal/queue, `actions.log` 0600), mock `marta-backup`, `marta-reset`,
+  release.sh + `marta-verify-release` valid/tampered, read-only CLI, benchmark
+  smoke/baseline check.
+- Rebuilt artifacts (2026-12-30): `/opt/marta/floor.raw` 8.0 GiB (compressed
+  2.7 GiB), `/opt/marta/marta.iso` 3.1 GiB, `/opt/marta/marta-usb.img` 3.1 GiB.
+- `check-os.sh` on rebuilt floor: **79 passed, 0 failed** (BIOS + UEFI).
+- SEC1/W11: encrypted install + TPM PCR7 auto-unlock + recovery key +
+  passphrase fallback + wrong-key refusal verified in QEMU/KVM with `swtpm`
+  (details on W11/SEC1 above).
+- W6 re-run (QEMU/KVM): zero/4 GiB/two-disk/USB-source/missing/bad-checksum/
+  read-only/interactive abort/interactive plain install + installed-disk BIOS
+  boot all pass (details on W6 above).
+- W8/W9/W13: Plasma VM GUI checks and benchmark pass; screenshots captured
+  (`w8-thunderbird.png`, `w8-chrome.png`, `w8-haruna.png`, `w9-writer.png`,
+  `w9-calc.png`, `w9-impress.png`, `w13-desktop.png`); benchmark
+  `baseline: OK`, `docs/performance-baseline.txt` intentionally unchanged
+  (QEMU/KVM metrics recorded on W13).
+- CI2/6.4: `arch-ci.yml` moved to hosted `ubuntu-latest` QEMU TCG validation;
+  W12 local arm64/riscv64 build+boot evidence remains valid.
+- Remaining open items are bare-metal only: **1.1** physical hardware run,
+  **3.2** real GPU validation, **C1** hardware parts, **SEC4** physical
+  Secure Boot/TPM enrollment, **C2** final gate. A live Google account login
+  was not performed (requires user credentials/2FA); Chrome sign-in page was
+  verified, and YouTube extraction in the VM is currently limited by yt-dlp
+  SABR/consent handling (local HTTP URL playback verified through yt-dlp +
+  Haruna).

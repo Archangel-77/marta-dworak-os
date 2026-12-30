@@ -66,10 +66,17 @@ if command -v systemd-analyze >/dev/null 2>&1; then
   fi
 fi
 rss_kb() {
-  ps -eo comm=,rss= 2>/dev/null | awk -v n="$1" '$1 == n { s += $2 } END { print s + 0 }'
+  ps -eo comm=,rss= 2>/dev/null | awk -v names="$1" '
+    BEGIN { n = split(names, a, " "); for (i = 1; i <= n; i++) keep[a[i]] = 1 }
+    ($1 in keep) { s += $2 }
+    END { print s + 0 }'
 }
-for app in plasmashell kwin_wayland google-chrome thunderbird libreoffice.bin haruna; do
-  r=$(rss_kb "$app")
+for spec in "plasmashell:plasmashell" "kwin_wayland:kwin_wayland" \
+            "google-chrome:google-chrome chrome" "thunderbird:thunderbird" \
+            "libreoffice.bin:libreoffice.bin soffice.bin" "haruna:haruna"; do
+  app=${spec%%:*}
+  names=${spec#*:}
+  r=$(rss_kb "$names")
   echo "rss_kb: $app=$r"
   metric "${app}_rss_kb" "$r"
 done

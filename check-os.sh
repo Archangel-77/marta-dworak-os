@@ -34,8 +34,19 @@ check() {
 
 echo "== BIOS boot + in-OS checks: $IMG"
 qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/bios.qcow2"
+EXTRA_DRIVES=""
+if command -v mkfs.exfat >/dev/null 2>&1 && command -v mkfs.ntfs >/dev/null 2>&1; then
+  truncate -s 64M "$WORK/usb-exfat.img"
+  mkfs.exfat -q -n MARTAEXFAT "$WORK/usb-exfat.img" >/dev/null 2>&1
+  truncate -s 64M "$WORK/usb-ntfs.img"
+  mkfs.ntfs -F -Q -L MARTANTFS "$WORK/usb-ntfs.img" >/dev/null 2>&1
+  EXTRA_DRIVES="-device qemu-xhci,id=xhci -drive if=none,id=exfat,file=$WORK/usb-exfat.img,format=raw -device usb-storage,bus=xhci.0,drive=exfat -drive if=none,id=ntfs,file=$WORK/usb-ntfs.img,format=raw -device usb-storage,bus=xhci.0,drive=ntfs"
+else
+  echo "FATAL: install exfatprogs and ntfs-3g on the host for the USB filesystem checks" >&2
+  exit 1
+fi
 SOCK="$WORK/bios.sock"
-qemu-system-x86_64 $KVM -drive file="$WORK/bios.qcow2",if=virtio,format=qcow2 \
+qemu-system-x86_64 $KVM -drive file="$WORK/bios.qcow2",if=virtio,format=qcow2 $EXTRA_DRIVES \
   -nic user,model=e1000 -boot c -display none \
   -serial unix:"$SOCK",server=on,wait=on -monitor none -no-reboot \
   -m 2G -smp 4 > "$WORK/qemu-bios.log" 2>&1 &
@@ -93,6 +104,19 @@ check "$WORK/bios.log" "upgrade rolled back" "failed-slot: watchdog rolled back 
 check "$WORK/bios.log" "SLOT=old" "failed-slot: previous floor image restored"
 check "$WORK/bios.log" "queued that for when it returns" "model absent: utterance queued"
 check "$WORK/bios.log" "QUEUE_END" "queue file readable"
+check "$WORK/bios.log" "FWCLI=ok" "CLI: marta firewall status reports firewall"
+check "$WORK/bios.log" "UPD=ok" "CLI: marta update status reports package/security state"
+check "$WORK/bios.log" "RESET=ok" "CLI: marta-reset --help prints usage"
+check "$WORK/bios.log" "PW_SERVER=ok" "PipeWire: user PulseAudio API served by PipeWire"
+check "$WORK/bios.log" "PIPEWIRE_DUMMY=ok" "PipeWire: dummy null sink + monitor source created"
+check "$WORK/bios.log" "EXFAT=ok" "filesystem: exFAT USB image mounted read/write"
+check "$WORK/bios.log" "NTFS=ok" "filesystem: NTFS USB image mounted read/write"
+check "$WORK/bios.log" "CUPS_IPP=ok" "printing: job accepted by virtual IPP printer through CUPS"
+check "$WORK/bios.log" "LOCALE_PL=ok" "locale: Polish day name rendered (pl_PL.UTF-8)"
+check "$WORK/bios.log" "LO_PL=ok" "locale: LibreOffice Polish language pack installed"
+check "$WORK/bios.log" "KDE_PL=ok" "locale: KDE/Plasma Polish translations installed"
+check "$WORK/bios.log" "FONTS_PL=ok" "locale: fonts covering Polish installed"
+check "$WORK/bios.log" "BACKUP_VM=ok" "backup: marta-backup init/run/restore inside VM"
 
 echo "== UEFI boot: $IMG"
 qemu-img create -q -f qcow2 -b "$IMG" -F raw "$WORK/uefi.qcow2"

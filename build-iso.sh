@@ -14,6 +14,9 @@ KVER=$(cat /opt/marta/floor/boot/kver 2>/dev/null || ls /lib/modules/ | grep -E 
 command -v xorriso >/dev/null || { echo "install xorriso"; exit 1; }
 command -v grub-mkrescue >/dev/null || { echo "install grub-pc-bin xorriso"; exit 1; }
 command -v mformat >/dev/null || { echo "install mtools"; exit 1; }
+command -v cryptsetup >/dev/null || { echo "install cryptsetup-bin"; exit 1; }
+command -v dmsetup >/dev/null || { echo "install dmsetup"; exit 1; }
+command -v blkid >/dev/null || { echo "install util-linux/blkid"; exit 1; }
 [ -f "$IMG" ] || { echo "missing $IMG"; exit 1; }
 
 STAGE=/var/tmp/marta-iso
@@ -23,7 +26,7 @@ cleanup() { rm -rf "$STAGE" "$INIT"; }
 trap cleanup EXIT
 rm -rf "$STAGE" "$INIT"
 mkdir -p "$STAGE/boot/grub" "$STAGE/marta"
-mkdir -p "$INIT/dev" "$INIT/proc" "$INIT/sys" "$INIT/mnt/boot" "$INIT/bin" "$INIT/lib/modules"
+mkdir -p "$INIT/dev" "$INIT/proc" "$INIT/sys" "$INIT/mnt/boot" "$INIT/bin" "$INIT/lib/modules" "$INIT/tmp" "$INIT/run"
 
 cp /opt/marta/floor/boot/vmlinuz "$STAGE/boot/vmlinuz"
 # Keep the gzipped floor outside the initrd so GRUB's BIOS initrd limit is not hit.
@@ -49,10 +52,25 @@ sha256sum "$STAGE/marta/floor.raw.gz" | awk '{print $1}' > "$STAGE/marta/floor.r
 # The stock Debian initrd ignores marta.inst=1, so the install entry boots
 # this one instead.
 cp /bin/busybox $INIT/busybox
-for app in sh mount ls head zcat gzip sha256sum dd sync sleep cat mknod modprobe insmod lsmod; do
-  ln -sf /busybox $INIT/bin/$app
+for app in $(/bin/busybox --list); do
+  ln -sf /busybox "$INIT/bin/$app"
 done
 cp -a "/lib/modules/$KVER" $INIT/lib/modules/
+copy_installer_bin() {
+  bin_src=$(command -v "$1") || { echo "build-iso: missing host binary $1" >&2; exit 1; }
+  name=$(basename "$bin_src")
+  rm -f "$INIT/bin/$name"
+  cp -L "$bin_src" "$INIT/bin/$name"
+  ldd "$bin_src" | awk '/=> \// {print $3} $1 ~ /^\// {print $1}' | while read -r lib; do
+    [ -n "$lib" ] || continue
+    [ -e "$INIT$lib" ] && continue
+    mkdir -p "$INIT$(dirname "$lib")"
+    cp -L "$lib" "$INIT$lib"
+  done
+}
+copy_installer_bin cryptsetup
+copy_installer_bin dmsetup
+copy_installer_bin blkid
 cat > $INIT/init <<'EOS'
 #!/busybox sh
 export PATH=/bin
@@ -60,14 +78,26 @@ mount -t proc proc /proc || echo "proc mount failed"
 mount -t sysfs sysfs /sys || echo "sys mount failed"
 mount -t devtmpfs dev /dev || echo "dev mount failed"
 [ -e /dev/console ] || mknod /dev/console c 5 1
+mkdir -p /tmp /run
 exec 1>/dev/console 2>&1
 echo "Marta Dworak installer"
 echo "Thank you for showing me how to walk again, on the path to the mountain..."
 # Storage + display + input/USB HID so the console keyboard works on bare metal
 # (xHCI/EHCI/OHCI/UHCI controllers, USB HID keyboards/mice, PS/2 fallbacks).
-for m in virtio_blk virtio_pci ahci ata_piix ata_generic libata scsi_mod sd_mod nvme usb_storage usb-storage uas xhci_hcd xhci-hcd xhci_pci xhci-pci ehci_hcd ehci-hcd ehci_pci ehci-pci ohci_hcd ohci-hcd ohci_pci ohci-pci uhci_hcd uhci-hcd usbcore usb_common usbhid hid hid_generic hid-generic sr_mod cdrom isofs vfat fat nls_ascii nls_cp437 nls_iso8859_1 nls_utf8; do
+for m in virtio_blk virtio_pci ahci ata_piix ata_generic libata scsi_mod sd_mod nvme usb_storage usb-storage uas xhci_hcd xhci-hcd xhci_pci xhci-pci ehci_hcd ehci-hcd ehci_pci ehci-pci ohci_hcd ohci-hcd ohci_pci ohci-pci uhci_hcd uhci-hcd usbcore usb_common usbhid hid hid_generic hid-generic sr_mod cdrom isofs vfat fat nls_ascii nls_cp437 nls_iso8859_1 nls_utf8 crc32c_generic ext2 ext4 dm_mod dm_crypt loop xts aesni_intel tpm tpm_tis tpm_tis_core tpm_crb tpm_vtpm_proxy; do
   modprobe -q "$m" 2>/dev/null || true
 done
+[ -e /dev/mapper/control ] || { mkdir -p /dev/mapper; mknod /dev/mapper/control c 10 236 2>/dev/null || true; }
+[ -e /dev/loop-control ] || mknod /dev/loop-control c 10 237 2>/dev/null || true
+i=0
+while [ $i -lt 8 ]; do
+  [ -e /dev/loop$i ] || mknod /dev/loop$i b 7 $i 2>/dev/null || true
+  i=$((i + 1))
+done
+part_of() {
+  disk=$1; n=$2; name=${disk##*/}
+  case "$name" in *[0-9]) echo "${disk}p${n}" ;; *) echo "${disk}${n}" ;; esac
+}
 if grep -q 'marta.debug=1' /proc/cmdline 2>/dev/null && [ -w /dev/ttyS0 ]; then
   echo "== marta installer debug: loaded modules ==" > /dev/ttyS0
   cat /proc/modules > /dev/ttyS0 2>/dev/null || true
@@ -103,10 +133,13 @@ if [ -n "$SRC_DEV" ]; then
 fi
 TARGET=""
 YES=0
+ENCRYPT=""
 for x in $(cat /proc/cmdline); do
   case "$x" in
     marta.target=*) TARGET="${x#marta.target=}" ;;
     marta.yes=1) YES=1 ;;
+    marta.encrypt=1) ENCRYPT=1 ;;
+    marta.encrypt=0) ENCRYPT=0 ;;
   esac
 done
 CANDIDATES=""
@@ -186,10 +219,6 @@ if [ ! -s "$SRC" ]; then
   echo "installer payload missing or empty ($SRC) - halting"
   sleep 99999
 fi
-if ! dd if="$SRC" of="$DISK" bs=512 count=1 conv=notrunc 2>/dev/null; then
-  echo "target $DISK is not writable - halting"
-  sleep 99999
-fi
 SUM_FILE="${SRC%/*}/floor.raw.sha256"
 if [ -f "$SUM_FILE" ]; then
   echo "verifying installer payload checksum ..."
@@ -203,13 +232,256 @@ if [ -f "$SUM_FILE" ]; then
 else
   echo "warning: no payload checksum manifest beside $SRC"
 fi
-echo "installing from $SRC to $DISK (erases target) ..."
+if [ -z "$ENCRYPT" ]; then
+  if [ "$YES" = "1" ]; then
+    ENCRYPT=0
+  else
+    printf "Encrypt the root filesystem with LUKS2? [y/N]: "
+    read enc
+    case "$enc" in
+      y|Y|yes|YES) ENCRYPT=1 ;;
+      *) ENCRYPT=0 ;;
+    esac
+  fi
+fi
+PASS=""
+if [ "$ENCRYPT" = "1" ]; then
+  while :; do
+    stty -echo 2>/dev/null || true
+    printf "Enter LUKS root passphrase (min 8 characters): "
+    read p1
+    printf "\nRe-enter passphrase: "
+    read p2
+    printf "\n"
+    stty echo 2>/dev/null || true
+    if [ "$p1" != "$p2" ]; then
+      echo "Passphrases do not match - try again."
+      continue
+    fi
+    if [ ${#p1} -lt 8 ]; then
+      echo "Passphrase must be at least 8 characters - try again."
+      continue
+    fi
+    PASS=$p1
+    break
+  done
+fi
+if [ "$ENCRYPT" != "1" ]; then
+  echo "installing from $SRC to $DISK (erases target) ..."
+  if ! zcat "$SRC" | dd of="$DISK" bs=4M conv=fsync; then
+    echo "dd FAILED - target may be partially written; dropping to shell"
+    exec /bin/sh
+  fi
+  sync
+  echo "done. Remove the ISO and reboot."
+  sleep 5
+  echo o > /proc/sysrq-trigger
+  sleep 99999
+fi
+
+# ---- Encrypted install (SEC1): LUKS2 root with detached header on ESP ----
+echo "Encrypted install: writing base image ..."
 if ! zcat "$SRC" | dd of="$DISK" bs=4M conv=fsync; then
   echo "dd FAILED - target may be partially written; dropping to shell"
   exec /bin/sh
 fi
 sync
-echo "done. Remove the ISO and reboot."
+sleep 1
+P1=$(part_of "$DISK" 1)
+P2=$(part_of "$DISK" 2)
+P3=$(part_of "$DISK" 3)
+blockdev --rereadpt "$DISK" 2>/dev/null || partprobe "$DISK" 2>/dev/null || true
+i=0
+while [ $i -lt 20 ] && [ ! -b "$P2" ]; do sleep 1; i=$((i + 1)); done
+if [ ! -b "$P2" ] || [ ! -b "$P3" ]; then
+  echo "partition devices $P2/$P3 did not appear after writing the image; dropping to shell"
+  exec /bin/sh
+fi
+mkdir -p /tmp
+KEY=/tmp/marta-root.key
+printf '%s' "$PASS" > "$KEY"
+chmod 600 "$KEY"
+PASS=""
+mkdir -p /mnt/esp /target /tmp/bootfiles
+mount -t vfat -o rw "$P2" /mnt/esp || { echo "cannot mount ESP $P2; dropping to shell"; exec /bin/sh; }
+HDR=/mnt/esp/marta-root.luks
+rm -f "$HDR"
+echo "Encrypting root partition $P3 in place (LUKS2, detached header on ESP) ..."
+if ! cryptsetup reencrypt --encrypt --type luks2 --header "$HDR" --key-file "$KEY" \
+    --batch-mode --reduce-device-size 0 --luks2-metadata-size 16k --luks2-keyslots-size 2M "$P3"; then
+  echo "cryptsetup reencrypt failed; removing detached header"
+  rm -f "$HDR"
+  umount /mnt/esp 2>/dev/null || true
+  exec /bin/sh
+fi
+echo "Opening encrypted root ..."
+if ! cryptsetup open --type luks --header "$HDR" --key-file "$KEY" "$P3" marta-root; then
+  echo "cryptsetup open failed; dropping to shell"
+  exec /bin/sh
+fi
+DMDEV=""
+for d in /sys/block/dm-*; do
+  [ -r "$d/dm/name" ] || continue
+  if [ "$(cat "$d/dm/name" 2>/dev/null)" = "marta-root" ]; then DMDEV=${d##*/}; break; fi
+done
+if [ -n "$DMDEV" ]; then
+  majmin=$(cat "/sys/class/block/$DMDEV/dev" 2>/dev/null)
+  if [ ! -b "/dev/$DMDEV" ] && [ -n "$majmin" ]; then
+    maj=${majmin%%:*}
+    min=${majmin##*:}
+    mknod "/dev/$DMDEV" b "$maj" "$min" 2>/dev/null || true
+  fi
+  mkdir -p /dev/mapper
+  ln -sf "../$DMDEV" /dev/mapper/marta-root
+fi
+if [ ! -b /dev/mapper/marta-root ]; then
+  echo "mapped device /dev/mapper/marta-root is missing (DMDEV='$DMDEV'); dropping to shell"
+  exec /bin/sh
+fi
+if ! mount -t ext2 /dev/mapper/marta-root /target; then
+  echo "cannot mount encrypted root; dropping to shell"
+  exec /bin/sh
+fi
+cp /target/boot/vmlinuz /tmp/bootfiles/vmlinuz || { echo "missing /boot/vmlinuz"; exec /bin/sh; }
+cp /target/boot/config-* /tmp/bootfiles/ 2>/dev/null || true
+KVER=$(cat /target/boot/kver 2>/dev/null || true)
+if [ -z "$KVER" ]; then
+  KVER=$(ls /target/lib/modules 2>/dev/null | grep -E 'deb13-amd64$' | sort -V | tail -1)
+fi
+if [ -z "$KVER" ]; then
+  echo "cannot determine kernel version; dropping to shell"
+  exec /bin/sh
+fi
+if [ -d /target/boot/grub/themes ]; then
+  cp -a /target/boot/grub/themes /tmp/bootfiles/themes 2>/dev/null || true
+fi
+PARTUUID3=$(blkid -s PARTUUID -o value "$P3")
+ESP_UUID=$(blkid -s UUID -o value "$P2")
+if [ -z "$PARTUUID3" ] || [ -z "$ESP_UUID" ]; then
+  echo "cannot read partition identifiers (PARTUUID='$PARTUUID3' ESP_UUID='$ESP_UUID'); dropping to shell"
+  exec /bin/sh
+fi
+cat > /target/etc/crypttab <<EOF
+# <target name> <source device> <key file> <options>
+marta-root PARTUUID=$PARTUUID3 none luks,header=/boot/marta-root.luks,discard,noauto
+EOF
+cat > /target/etc/fstab <<EOF
+/dev/mapper/marta-root / ext2 errors=remount-ro 0 1
+UUID=$ESP_UUID /boot vfat umask=0077,nofail 0 2
+EOF
+umount /mnt/esp
+mount -t vfat -o rw "$P2" /target/boot || { echo "cannot mount ESP at /boot; dropping to shell"; exec /bin/sh; }
+cp /tmp/bootfiles/vmlinuz /target/boot/vmlinuz
+cp /tmp/bootfiles/config-* /target/boot/ 2>/dev/null || true
+[ -f /tmp/bootfiles/kver ] && cp /tmp/bootfiles/kver /target/boot/kver
+mkdir -p /target/boot/grub
+if [ -d /tmp/bootfiles/themes ] && [ ! -d /target/boot/grub/themes ]; then
+  cp -a /tmp/bootfiles/themes /target/boot/grub/themes
+fi
+mount --bind /dev /target/dev 2>/dev/null || mount -o bind /dev /target/dev
+mount -t proc proc /target/proc
+mount -t sysfs sys /target/sys
+mkdir -p /target/run /target/tmp
+mount -t tmpfs tmpfs /target/run 2>/dev/null || true
+cp "$KEY" /target/tmp/marta-root.key
+chmod 600 /target/tmp/marta-root.key
+HLOOP=$(chroot /target /sbin/losetup -f --show /boot/marta-root.luks 2>/tmp/losetup.err)
+if [ -z "$HLOOP" ]; then
+  echo "cannot attach detached header loop device: $(cat /tmp/losetup.err 2>/dev/null); dropping to shell"
+  exec /bin/sh
+fi
+echo "Enrolling TPM2/recovery keys in $HLOOP ..."
+if chroot /target /usr/bin/systemd-cryptenroll --unlock-key-file=/tmp/marta-root.key --recovery-key "$HLOOP" > /tmp/recovery.out 2>&1; then
+  cat /tmp/recovery.out
+  KEYLINE=$(grep -E '^[[:space:]]*[a-z0-9]+-[a-z0-9]+-' /tmp/recovery.out | head -n1 | tr -d ' \r')
+  if [ -n "$KEYLINE" ]; then echo "Marta recovery key: $KEYLINE"; fi
+else
+  echo "WARNING: recovery key enrollment failed:"
+  cat /tmp/recovery.out 2>/dev/null
+fi
+if [ -e /dev/tpmrm0 ] || [ -e /dev/tpm0 ]; then
+  if chroot /target /usr/bin/systemd-cryptenroll --unlock-key-file=/tmp/marta-root.key --tpm2-device=auto --tpm2-pcrs=7 "$HLOOP" </dev/null > /tmp/tpm.out 2>&1; then
+    echo "TPM2 enrollment: ok (PCR 7)"
+  else
+    echo "TPM2 enrollment: failed (continuing with passphrase/recovery)"
+    cat /tmp/tpm.out 2>/dev/null
+  fi
+else
+  echo "TPM2 enrollment: no TPM device detected; passphrase/recovery only"
+fi
+chroot /target /sbin/losetup -d "$HLOOP" 2>/dev/null || true
+echo "Generating encrypted-root initramfs ..."
+if ! chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/update-initramfs -u -k "$KVER" > /tmp/initramfs.out 2>&1; then
+  echo "update-initramfs FAILED:"
+  cat /tmp/initramfs.out 2>/dev/null
+  exec /bin/sh
+fi
+if [ ! -s "/target/boot/initrd.img-$KVER" ]; then
+  echo "update-initramfs did not produce /boot/initrd.img-$KVER; dropping to shell"
+  exec /bin/sh
+fi
+CRYPT_OPTS="target=marta-root,source=PARTUUID=$PARTUUID3,key=none,header=/cryptroot/marta-root.luks,luks"
+CMDLINE="root=/dev/mapper/marta-root rw cryptopts=$CRYPT_OPTS console=tty0 console=ttyS0,115200n8"
+cat > /target/boot/grub/grub.cfg <<EOF
+insmod all_video
+insmod gfxterm
+set gfxmode=auto
+set color_normal=white/black
+set menu_color_normal=white/black
+set menu_color_highlight=white/#931522
+if terminal_output gfxterm; then
+  if [ -f /grub/themes/marta/theme.txt ]; then
+    set theme=/grub/themes/marta/theme.txt
+  fi
+else
+  terminal_output console
+fi
+set default=0
+set timeout=2
+search --no-floppy --fs-uuid --set=root $ESP_UUID
+menuentry "Marta Dworak — encrypted root" {
+  linux /vmlinuz $CMDLINE
+  initrd /initrd.img-$KVER
+}
+EOF
+cat > /tmp/efi-grub.cfg <<EOF
+set timeout=2
+search --no-floppy --fs-uuid --set=root $ESP_UUID
+menuentry "Marta Dworak — encrypted root" {
+  linux /vmlinuz $CMDLINE
+  initrd /initrd.img-$KVER
+}
+EOF
+if [ -f /target/boot/EFI/debian/grub.cfg ]; then
+  cp /tmp/efi-grub.cfg /target/boot/EFI/debian/grub.cfg
+else
+  chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/grub-install --target=x86_64-efi --efi-directory=/boot --boot-directory=/boot --removable --no-nvram --modules="part_gpt fat ext2 search search_fs_uuid search_fs_file chain linux normal configfile echo" > /tmp/grub-efi.out 2>&1 || {
+    echo "WARNING: UEFI grub-install failed:"
+    cat /tmp/grub-efi.out 2>/dev/null
+  }
+  mkdir -p /target/boot/EFI/BOOT
+  cp /tmp/efi-grub.cfg /target/boot/EFI/BOOT/grub.cfg
+fi
+echo "Installing BIOS GRUB on $DISK (prefix on ESP) ..."
+if ! chroot /target /usr/bin/env PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin /usr/sbin/grub-install --target=i386-pc --boot-directory=/boot \
+    --modules="part_gpt fat ext2 search search_fs_uuid linux normal configfile echo" "$DISK" > /tmp/grub-bios.out 2>&1; then
+  echo "WARNING: BIOS grub-install failed:"
+  cat /tmp/grub-bios.out 2>/dev/null
+else
+  echo "BIOS GRUB installed on $DISK"
+fi
+rm -f /target/tmp/marta-root.key "$KEY" /tmp/recovery.out /tmp/tpm.out /tmp/initramfs.out /tmp/grub-efi.out /tmp/grub-bios.out /tmp/losetup.err /tmp/efi-grub.cfg
+rm -rf /tmp/bootfiles
+sync
+umount /target/run 2>/dev/null || true
+umount /target/sys 2>/dev/null || true
+umount /target/proc 2>/dev/null || true
+umount /target/dev 2>/dev/null || true
+umount /target/boot 2>/dev/null || true
+umount /target 2>/dev/null || true
+cryptsetup close marta-root 2>/dev/null || true
+sync
+echo "done (encrypted). Remove the ISO and reboot."
 sleep 5
 echo o > /proc/sysrq-trigger
 sleep 99999

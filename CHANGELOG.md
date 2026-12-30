@@ -8,6 +8,15 @@ CLI or image layout, and breaking changes are called out in release notes.
 
 ### Verified
 
+- **SEC1 encrypted root/home + W11 (2026-12-30):** QEMU/KVM + swtpm validation
+  of encrypted install (detached-header LUKS2 on `/boot`, TPM2 PCR 7 + recovery
+  key, initramfs unlock hooks), TPM auto-unlock, wrong-key refusal, recovery
+  key and passphrase fallback; `marta-doctor` reports `root-luks` pass.
+- **W6/W10/W8/W9/W13 (2026-12-30):** rebuilt images validated with
+  `check-os.sh` **79 passed / 0 failed** (BIOS + UEFI), all installer scenarios,
+  Plasma VM desktop apps/LibreOffice checks, and QEMU/KVM performance run
+  (`baseline: OK`); hosted ARM64/RISC-V TCG CI workflow enabled. Remaining open
+  items are physical-hardware only (1.1, 3.2, C1 hardware, SEC4, C2).
 - **Automatic Secure Boot** (`MARTA_SB_MODE=auto`, new default): Debian
   Microsoft-signed shim + Debian-signed GRUB + Debian-signed kernel chain; no
   MOK/db enrollment required on PCs with factory Microsoft keys. Floor, ISO,
@@ -29,6 +38,22 @@ CLI or image layout, and breaking changes are called out in release notes.
   USB staging off `/tmp` tmpfs.
 
 ### Added
+- **Encrypted root/home installation (SEC1):** the installer offers LUKS2 root
+  encryption (interactive prompt or `marta.encrypt=1`) with a detached header
+  on `/boot`, in-place `cryptsetup reencrypt`, TPM 2.0 PCR 7 auto-unlock via
+  `systemd-cryptsetup` in the initramfs, a printed recovery key, passphrase
+  fallback on the serial console, rebuilt BIOS GRUB prefix on the ESP, and
+  `marta-doctor` `root-luks` reporting; validated in QEMU/KVM + `swtpm`
+  (auto-unlock, wrong/missing TPM refusal, recovery path).
+- Installer hardening: payload checksum verification now runs before any write
+  to the target disk, and read-only target write failures leave the disk
+  untouched.
+- Expanded `check-os.sh` VM verification (W10): PipeWire dummy sink/source via
+  `pactl`, exFAT/NTFS QEMU USB media, virtual IPP printer through CUPS, Polish
+  locale/rendering assets, `marta-backup` init/run/restore inside the VM,
+  `marta firewall status`, `marta update status`, and `marta-reset --help`.
+- ARM64/RISC-V `arch-ci.yml` QEMU TCG build+boot validation on hosted
+  `ubuntu-latest` (no self-hosted runner required; W12 evidence).
 - Language-driven OS actions (`docs/actions.md`): deterministic whitelist for
   firewall/network/backup/health status, backup run, whitelisted app launch as
   `marta` on Wayland, and http/https URL playback in Haruna; model-offline

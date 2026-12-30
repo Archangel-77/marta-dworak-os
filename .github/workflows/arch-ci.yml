@@ -14,26 +14,60 @@ jobs:
         run: bash -n build-floor-machine.sh
 
   qemu-arch:
-    # Requires a self-hosted builder with qemu-user-static/qemu-system-arm/riscv
-    # and debootstrap (see docs/building.md and todo 6.4/CI2).
-    runs-on: [self-hosted, linux, x64, marta-builder]
-    timeout-minutes: 180
+    # Hosted QEMU TCG build+boot validation for ARM64/RISC-V (no self-hosted
+    # builder required; cross-build uses qemu-user-static + binfmt_misc).
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         arch: [arm64, riscv64]
     steps:
       - uses: actions/checkout@v4
-      - name: Build and boot arch floor under QEMU
+      - name: Install cross-build and QEMU prerequisites
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq debootstrap qemu-user-static binfmt-support \
+            qemu-system-arm qemu-system-misc qemu-utils busybox-static \
+            dosfstools e2fsprogs util-linux
+          sudo modprobe binfmt_misc || true
+          mountpoint -q /proc/sys/fs/binfmt_misc || \
+            sudo mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
+          if [ "${{ matrix.arch }}" = arm64 ]; then BINFMT=qemu-aarch64; else BINFMT=qemu-riscv64; fi
+          if [ ! -e "/proc/sys/fs/binfmt_misc/$BINFMT" ]; then
+            sudo update-binfmts --enable "$BINFMT"
+          fi
+          ls -l "/proc/sys/fs/binfmt_misc/$BINFMT"
+      - name: Build and boot arch floor under QEMU TCG
         run: |
           LOG="/tmp/marta-arch-${{ matrix.arch }}.log"
-          ARCH=${{ matrix.arch }} timeout 7200 ./build-floor-machine.sh > "$LOG" 2>&1
+          sudo env ARCH="${{ matrix.arch }}" PATH="$PATH" \
+            timeout 7200 ./build-floor-machine.sh > "$LOG" 2>&1
           IMG="/opt/marta/floor-${{ matrix.arch }}.raw"
+          LOOP=$(sudo losetup -f --show -P "$IMG")
+          sudo mkdir -p /mnt/floor
+          sudo mount "${LOOP}p3" /mnt/floor
+          KVER=$(sudo cat /mnt/floor/boot/kver)
+          KFILE=$(sudo find /mnt/floor/boot -maxdepth 1 -type f \
+            \( -name 'vmlinuz-*' -o -name 'vmlinux-*' -o -name 'Image*' \) | head -1)
+          ROOT_UUID=$(sudo sed -n 's/.*root=UUID=\([0-9a-f-]*\).*/\1/p' \
+            /mnt/floor/boot/grub/grub.cfg | head -1)
+          sudo cp "$KFILE" /tmp/marta-arch-kernel
+          sudo cp "/mnt/floor/boot/initrd.img-$KVER" /tmp/marta-arch-initrd
+          sudo chmod 644 /tmp/marta-arch-kernel /tmp/marta-arch-initrd
+          sudo umount /mnt/floor
+          sudo losetup -d "$LOOP"
           case "${{ matrix.arch }}" in
-            arm64) QEMU_BIN=qemu-system-aarch64; MACHINE="-M virt -cpu cortex-a72" ;;
-            riscv64) QEMU_BIN=qemu-system-riscv64; MACHINE="-M virt" ;;
+            arm64) QEMU_BIN=qemu-system-aarch64; MACHINE="-M virt -cpu cortex-a72"; SERIAL=ttyAMA0 ;;
+            riscv64) QEMU_BIN=qemu-system-riscv64; MACHINE="-M virt"; SERIAL=ttyS0 ;;
           esac
-          timeout 300 $QEMU_BIN $MACHINE -drive file="$IMG",if=virtio,format=raw -nographic -m 2G -smp 2 > "/tmp/marta-arch-boot-${{ matrix.arch }}.log" 2>&1 || true
+          qemu-img create -q -f qcow2 -b "$IMG" -F raw "/tmp/marta-arch-${{ matrix.arch }}.qcow2"
+          timeout 300 $QEMU_BIN $MACHINE -m 2G -smp 2 \
+            -kernel /tmp/marta-arch-kernel -initrd /tmp/marta-arch-initrd \
+            -append "root=UUID=$ROOT_UUID rw console=$SERIAL" \
+            -drive file="/tmp/marta-arch-${{ matrix.arch }}.qcow2",if=virtio,format=qcow2 \
+            -nographic -no-reboot > "/tmp/marta-arch-boot-${{ matrix.arch }}.log" 2>&1 || true
+          tail -20 "/tmp/marta-arch-boot-${{ matrix.arch }}.log"
           grep -q 'Genesis login:' "/tmp/marta-arch-boot-${{ matrix.arch }}.log"
       - uses: actions/upload-artifact@v4
         if: always()

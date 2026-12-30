@@ -24,7 +24,7 @@ fi
 if [ "$(sb_mode)" = "auto" ]; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq shim-signed grub-efi-amd64-signed >/dev/null
 fi
-apt-get install -y -qq linux-image-amd64 initramfs-tools kmod grub-pc-bin grub-efi-amd64-bin grub2-common dosfstools >/dev/null
+apt-get install -y -qq linux-image-amd64 initramfs-tools kmod grub-pc-bin grub-efi-amd64-bin grub2-common dosfstools cryptsetup-bin >/dev/null
 KVER=$(ls /lib/modules/ | grep -E 'deb13-amd64$' | sort -V | tail -1)
 cp "/boot/vmlinuz-$KVER" "$FLOOR/boot/vmlinuz"
 cp "/boot/config-$KVER" "$FLOOR/boot/config-$KVER"
@@ -93,6 +93,80 @@ if [ "$APPS_MODE" != "off" ] && [ "$GUI_MODE" != "off" ]; then
     fi
   fi
 fi
+# Encrypted-root initramfs support: copy the detached LUKS header into the
+# initrd and collect the TPM2 unlock tools when the installer has configured
+# one. Plain (unencrypted) floors skip the copy and are unaffected.
+mkdir -p /mnt/floor/etc/initramfs-tools/hooks /mnt/floor/etc/initramfs-tools/scripts/local-top
+cat > /mnt/floor/etc/initramfs-tools/hooks/marta-root-luks <<'EOF'
+#!/bin/sh
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+. /usr/share/initramfs-tools/hook-functions
+[ -f /boot/marta-root.luks ] || exit 0
+mkdir -p "$DESTDIR/cryptroot"
+cp -L /boot/marta-root.luks "$DESTDIR/cryptroot/marta-root.luks"
+chmod 0600 "$DESTDIR/cryptroot/marta-root.luks"
+if [ -x /usr/bin/systemd-cryptsetup ]; then
+  copy_exec /usr/bin/systemd-cryptsetup
+  mkdir -p "$DESTDIR/usr/lib/x86_64-linux-gnu/cryptsetup"
+  if [ -f /usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-tpm2.so ]; then
+    cp -a /usr/lib/x86_64-linux-gnu/cryptsetup/libcryptsetup-token-systemd-tpm2.so \
+      "$DESTDIR/usr/lib/x86_64-linux-gnu/cryptsetup/"
+  fi
+  for lib in /usr/lib/x86_64-linux-gnu/libtss2-*.so*; do
+    [ -e "$lib" ] || continue
+    mkdir -p "$DESTDIR$(dirname "$lib")"
+    cp -a "$lib" "$DESTDIR$lib"
+  done
+fi
+manual_add_modules dm_crypt dm_mod tpm tpm_tis tpm_tis_core tpm_crb
+exit 0
+EOF
+chmod 755 /mnt/floor/etc/initramfs-tools/hooks/marta-root-luks
+cat > /mnt/floor/etc/initramfs-tools/scripts/local-top/marta-tpm-root <<'EOF'
+#!/bin/sh
+PREREQ=""
+prereqs() { echo "$PREREQ"; }
+case "$1" in prereqs) prereqs; exit 0 ;; esac
+. /scripts/functions
+[ -f /cryptroot/marta-root.luks ] || exit 0
+[ -x /usr/bin/systemd-cryptsetup ] || exit 0
+cryptopts=$(tr ' ' '\n' </proc/cmdline | sed -n 's/^cryptopts=//p' | head -n1)
+[ -n "$cryptopts" ] || exit 0
+TARGET=marta-root; SOURCE=; HEADER=/cryptroot/marta-root.luks
+OLD_IFS=$IFS; IFS=,
+for x in $cryptopts; do
+  case "$x" in
+    target=*) TARGET=${x#target=} ;;
+    source=*) SOURCE=${x#source=} ;;
+    header=*) HEADER=${x#header=} ;;
+  esac
+done
+IFS=$OLD_IFS
+[ -n "$SOURCE" ] || exit 0
+if [ -e "/dev/mapper/$TARGET" ] || dmsetup info "$TARGET" >/dev/null 2>&1; then exit 0; fi
+case "$SOURCE" in
+  PARTUUID=*)
+    u=${SOURCE#PARTUUID=}
+    i=0
+    while [ $i -lt 30 ] && [ ! -e "/dev/disk/by-partuuid/$u" ]; do sleep 1; i=$((i+1)); done
+    [ -e "/dev/disk/by-partuuid/$u" ] && SOURCE="/dev/disk/by-partuuid/$u"
+    ;;
+esac
+if [ ! -e /dev/tpm0 ] && [ ! -e /dev/tpmrm0 ]; then
+  echo "marta: no TPM device; falling back to passphrase/recovery" >/dev/console
+  exit 0
+fi
+echo "marta: attempting TPM2 auto-unlock for $TARGET" >/dev/console
+if /usr/bin/systemd-cryptsetup attach "$TARGET" "$SOURCE" none "tpm2-device=auto,header=$HEADER,tries=1" </dev/null >/dev/console 2>&1; then
+  echo "marta: TPM2 unlock succeeded" >/dev/console
+else
+  echo "marta: TPM2 unlock failed; falling back to passphrase/recovery" >/dev/console
+fi
+exit 0
+EOF
+chmod 755 /mnt/floor/etc/initramfs-tools/scripts/local-top/marta-tpm-root
 chroot /mnt/floor /bin/bash -c "
   set -e
   sed -i 's/ main\$/ main contrib non-free-firmware/' /etc/apt/sources.list 2>/dev/null || true
@@ -144,7 +218,7 @@ chroot /mnt/floor /bin/bash -c "
   EXTRA_SYSTEM_PKGS=''
   if [ \"$EXTRAS_MODE\" != 'off' ]; then
     if [ \"$GUI_MODE\" != 'off' ]; then
-      for p in pipewire wireplumber pipewire-alsa pipewire-pulse plasma-pa pavucontrol \
+      for p in pipewire wireplumber pipewire-alsa pipewire-pulse pulseaudio-utils plasma-pa pavucontrol \
                powerdevil upower thermald lm-sensors bluez bluetooth bluedevil \
                cups cups-pk-helper system-config-printer fonts-noto-color-emoji \
                dolphin konsole kate okular gwenview ark kcalc kde-spectacle \
@@ -159,7 +233,7 @@ chroot /mnt/floor /bin/bash -c "
       if pkg_ok \"\$p\"; then EXTRA_SYSTEM_PKGS=\"\$EXTRA_SYSTEM_PKGS \$p\"; fi
     done
   fi
-  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs \$GPU_PKGS >/dev/null
+  DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd systemd-sysv initramfs-tools kmod cryptsetup-bin systemd-cryptsetup tpm2-tools cryptsetup-initramfs e2fsprogs grub-pc-bin grub-efi-amd64-bin grub2-common \$GPU_PKGS >/dev/null
   if [ -n \"\$GUI_PKGS\" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \$GUI_PKGS >/dev/null
   fi

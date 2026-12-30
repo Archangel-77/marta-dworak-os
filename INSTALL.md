@@ -50,6 +50,15 @@ machines. Add the line by pressing `e` in GRUB. If writing fails, the installer
 does not power off: it reports that the target may be partial and drops to a
 recovery shell so you can retry.
 
+The interactive installer also asks `Encrypt the root filesystem with LUKS2?
+[y/N]`; answer `y` (or add `marta.encrypt=1` to the kernel line for unattended
+installs) to encrypt the root/home partition. It then asks twice for a
+passphrase (minimum 8 characters) and prints a recovery key once to the console
+— record it offline. With a TPM 2.0 present it enrolls PCR 7 auto-unlock; if the
+TPM is missing/changed, the boot initramfs falls back to the passphrase or
+recovery key prompt on the serial console. See
+[docs/encryption.md](docs/encryption.md).
+
 ### Writing USB on Windows, Linux, macOS
 
 Verify the download first (Linux/macOS: `sha256sum -c SHA256SUMS`; Windows:

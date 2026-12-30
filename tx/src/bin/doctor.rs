@@ -278,6 +278,26 @@ fn main() -> ExitCode {
     } else {
         println!("INFO  tpm-luks: encrypted state not configured (run: marta tpm encrypt)");
     }
+    let root_crypttab = read_trim("/etc/crypttab");
+    if root_crypttab.contains("marta-root") {
+        if Path::new("/boot/marta-root.luks").exists()
+            || Path::new("/dev/mapper/marta-root").exists()
+        {
+            r.pass("root-luks", "encrypted root configured (marta-root)");
+        } else {
+            r.warn(
+                "root-luks",
+                "marta-root crypttab entry present but detached header/mapping missing",
+            );
+        }
+    } else if Path::new("/boot/marta-root.luks").exists() {
+        r.warn(
+            "root-luks",
+            "detached header present but /etc/crypttab has no marta-root entry",
+        );
+    } else {
+        println!("INFO  root-luks: root filesystem not encrypted");
+    }
     let mut disks = Vec::new();
     if let Ok(rd) = fs::read_dir("/sys/block") {
         for e in rd.flatten() {

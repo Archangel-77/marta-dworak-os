@@ -9,8 +9,15 @@ Debian host) with the host kernel matching the floor's kernel package.
 sudo apt-get update
 sudo apt-get install -y debootstrap qemu-system-x86 qemu-utils ovmf \
   grub2-common grub-efi-amd64-bin grub-pc-bin dosfstools mtools xorriso \
-  squashfs-tools busybox-static cpio pigz zstd
+  squashfs-tools busybox-static cpio pigz zstd \
+  cryptsetup-bin dmsetup exfatprogs ntfs-3g
 ```
+
+`cryptsetup-bin`/`dmsetup`/`blkid` are needed by `build-iso.sh` to include
+LUKS tooling in the installer initrd (encrypted-root installs, SEC1).
+`exfatprogs` and `ntfs-3g` provide the host `mkfs.exfat`/`mkfs.ntfs` tools that
+`check-os.sh` uses to build the virtual USB filesystem images for the W10 VM
+checks. `swtpm` and OVMF are needed for the TPM/Secure Boot QEMU tests.
 
 The local model runtime and reduced model are copied from the build host:
 install Ollama (`/usr/local/bin/ollama` plus `/usr/local/lib/ollama`) and pull
@@ -133,7 +140,12 @@ CI runs the same check against the committed baseline and uploads the report.
 Plasma/Chrome/Thunderbird/LibreOffice/Haruna when present, and optional
 `voice_speak_ms` with `MARTA_BENCH_VOICE=1`; `_rss_kb` metrics are checked with
 the same regression factor (slack 0). Update `docs/performance-baseline.txt`
-from a Plasma VM run when changing the desktop stack.
+from a Plasma VM run when changing the desktop stack. `benchmark.sh` matches
+both `google-chrome`/`chrome` and `libreoffice.bin`/`soffice.bin` process comm
+names. The 2026-12-30 W13 QEMU/KVM Plasma VM run metrics (boot ~13.3 s,
+Plasma/KWin/Chrome/Thunderbird/LibreOffice/Haruna RSS) are recorded in
+`todo.md`; the committed host-smoke baseline was intentionally left unchanged
+because desktop RSS/boot values are VM- and hardware-specific.
 
 ## CI workflows and release verification
 
@@ -142,7 +154,12 @@ from a Plasma VM run when changing the desktop stack.
   self-hosted `qemu-build-smoke` (floor build + `check-os.sh`) and an optional
   artifact QEMU smoke.
 - `.github/workflows/arch-ci.yml` runs `build-floor-machine.sh` + QEMU boot
-  checks for ARM64/RISC-V on a self-hosted builder with `qemu-user-static`.
+  checks for ARM64/RISC-V (QEMU TCG on hosted `ubuntu-latest`, with
+  `qemu-user-static`/binfmt for the cross-build); the W12 evidence in `todo.md`
+  records the validated TCG build/boot timings and the no-EFI-GRUB caveat.
+  A local copy of `build-floor-machine.sh` on an amd64 Debian host still
+  needs `qemu-user-static` + registered `qemu-aarch64`/`qemu-riscv64` binfmt
+  handlers.
 - `.github/workflows/release.yml` builds on the `marta-builder` runner, signs
   when `MARTA_GPG_KEY` is configured, publishes `manifest.json`, `SBOM.json`,
   `THIRD_PARTY.md`, optional `*.asc`, and verifies the release directory. See

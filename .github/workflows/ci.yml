@@ -98,7 +98,7 @@ jobs:
       - name: Install QEMU and OVMF
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf
+          sudo apt-get install -y -qq qemu-system-x86 qemu-utils ovmf exfatprogs ntfs-3g
       - name: Fetch floor image
         run: |
           mkdir -p /tmp/marta-ci
