@@ -4,6 +4,8 @@
 >
 > "Thank you for showing me how to walk again, on the path to the mountain..."
 
+**Status:** built — the floor boots (BIOS + UEFI in QEMU), the transaction layer and `marta` CLI run, and `build-iso.sh` / `build-usb.sh` wrap the floor. `check-os.sh`: **79 passed / 0 failed** on the current rebuild, **66/66** with Secure Boot enabled (OVMF). LUKS2 root/home encryption with TPM 2.0 PCR 7 auto-unlock and automatic Secure Boot are validated in QEMU/KVM + swtpm. CI runs `cargo fmt --check`, `clippy -D warnings`, `cargo test`, the no-model harness, benchmark check, GTK4 shell build and ARM64/RISC-V image builds. Physical-hardware checklist: [HARDWARE_TEST.md](HARDWARE_TEST.md). Release: [v0.1.0](https://github.com/Archangel-77/marta-dworak-os/releases/tag/v0.1.0).
+
 A language-first operating system, named for my love of my life. Its core
 interface is language: the default boot autologins through SDDM into KDE
 Plasma 6 Wayland (KWin, HDR-capable) and starts a full-screen black/red GTK4
