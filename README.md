@@ -6,6 +6,8 @@
 
 **Status:** built — the floor boots (BIOS + UEFI in QEMU), the transaction layer and `marta` CLI run, and `build-iso.sh` / `build-usb.sh` wrap the floor. `check-os.sh`: **79 passed / 0 failed** on the current rebuild, **66/66** with Secure Boot enabled (OVMF). LUKS2 root/home encryption with TPM 2.0 PCR 7 auto-unlock and automatic Secure Boot are validated in QEMU/KVM + swtpm. CI runs `cargo fmt --check`, `clippy -D warnings`, `cargo test`, the no-model harness, benchmark check, GTK4 shell build and ARM64/RISC-V image builds. Physical-hardware checklist: [HARDWARE_TEST.md](HARDWARE_TEST.md). Release: [v0.1.0](https://github.com/Archangel-77/marta-dworak-os/releases/tag/v0.1.0).
 
+## Overview
+
 A language-first operating system, named for my love of my life. Its core
 interface is language: the default boot autologins through SDDM into KDE
 Plasma 6 Wayland (KWin, HDR-capable) and starts a full-screen black/red GTK4
@@ -15,6 +17,39 @@ for easy customization, while the serial/ttyS0 console and `marta` CLI remain
 the text recovery path. The model speaks as her — see
 [PERSONA.md](PERSONA.md). See [SPEC.md](SPEC.md) for the design.
 
+## Tech Stack
+
+- **Transaction layer:** Rust crate in `tx/` (resolver, persist, mode, gate, journal, variance) with an fsync'd JSONL journal, preconditions and rollback
+- **System floor:** Debian 13, systemd units and targets, GRUB for BIOS and UEFI, Secure Boot through Debian-signed shim, GRUB and kernel
+- **Storage and encryption:** GPT disk images, LUKS2 root/home with TPM 2.0 PCR 7 auto-unlock and recovery key
+- **Desktop and shell:** KDE Plasma 6 Wayland with SDDM autologin, full-screen GTK4 chat shell, serial/ttyS0 recovery console and the `marta` CLI
+- **Local model:** Ollama with a reduced `qwen2.5:0.5b` tier and an optional full `qwen2.5:7b-instruct-q4_K_M` tier; the floor boots with no model present
+- **Build and validation:** Bash scripts (`build-floor.sh`, `build-iso.sh`, `build-usb.sh`, `check-os.sh`), QEMU/KVM with swtpm, GitHub Actions (`cargo fmt --check`, `clippy -D warnings`, `cargo test`, no-model harness, benchmark check, GTK4 shell build, ARM64/RISC-V image builds)
+
+## Quick Start
+
+Inside WSL2 Debian or any Debian 13 with root:
+
+```bash
+git clone https://github.com/Archangel-77/marta-dworak-os.git
+cd marta-dworak-os
+
+bash build-floor.sh                      # build /opt/marta/floor.raw and boot it in QEMU
+cd tx && cargo test && cd ..             # transaction layer, CLI and model-flow tests
+bash check-os.sh /opt/marta/floor.raw    # 79 QEMU checks, BIOS + UEFI
+bash build-iso.sh                        # wrap the floor into /opt/marta/marta.iso
+```
+
+From the running system:
+
+```bash
+marta status                  # person, mode, model, queue, journal
+marta log                     # transaction journal
+marta revert                  # undo the last transaction
+marta why                     # explain the last decision
+```
+
+The sections below cover the floor, installer ISO, USB image, crate tests and the full CLI reference.
 ## Layout
 
 | Path | What |
